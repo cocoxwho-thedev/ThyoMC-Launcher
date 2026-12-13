@@ -1,7 +1,16 @@
-name: Build ThyoMC Launcher packages
+name: Build and auto-release ThyoMC Launcher
+
+# Push to main (or a v* tag, or manual dispatch) builds every package
+# and then automatically publishes the GitHub Release for the version in
+# cxw-x-thyo-launcher/launcher.py: the tag (v<VERSION>) is created when
+# missing, release notes are generated from the commits, and the .deb /
+# portable .zip (Linux) and .app .zip (macOS) assets are attached.
+# Re-running with the same version updates the release assets in place.
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -10,7 +19,7 @@ permissions:
   contents: write
 
 jobs:
-  linux-packages:
+  packages:
     strategy:
       fail-fast: false
       matrix:
@@ -18,8 +27,8 @@ jobs:
           # Per arch: each package bundles that arch's game binary (built
           # from cocoxwho-thedev/CxW-Rust-System above), so Install works
           # straight from the package and Play runs the real game under
-          # the CxW X Thyo brand. Linux: .deb + portable tarball.
-          # macOS (Intel x86_64 and Apple Silicon arm64): .app tarball.
+          # the CxW X Thyo brand. Linux: .deb + portable .zip.
+          # macOS (Intel x86_64 and Apple Silicon arm64): .app in a .zip.
           - runner: ubuntu-24.04
             os: linux
             arch: amd64
@@ -73,7 +82,9 @@ jobs:
             --prepare-bin game-src/target/release/cxw-rust-prepare \
             --out dist-assets
           ls -la dist-assets
-          find dist-assets -type f -exec test -s {} +
+          # No empty artifacts (per-file check; "find -exec {} +" joins all
+          # files into one test call and fails — run 49090977615).
+          test -z "$(find dist-assets -type f -size 0 -print)"
           test "$(find dist-assets -name "*${{ matrix.arch }}*" -type f | wc -l | tr -d ' ')" -ge 1
       - name: Upload packages
         uses: actions/upload-artifact@v5
@@ -84,21 +95,40 @@ jobs:
           compression-level: 0
 
   release:
-    needs: linux-packages
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: packages
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout ThyoMC Launcher (for the launcher version)
+        uses: actions/checkout@v7
       - name: Download all packages
         uses: actions/download-artifact@v5
         with:
           pattern: CxW-X-Thyo-Launcher-*
           path: release-assets
           merge-multiple: true
-      - name: Attach packages to the release
+      - name: Create or update the GitHub Release (auto tag + notes)
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v$(grep -oE '^VERSION = "[^"]+"' cxw-x-thyo-launcher/launcher.py | head -1 | cut -d'"' -f2)"
+          fi
+          test -n "$TAG" && test "$TAG" != "v"
+          echo "Release tag: $TAG"
           (cd release-assets && find . -maxdepth 1 -type f ! -name 'SHA256SUMS-launcher.txt' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS-launcher.txt)
-          gh release upload "${GITHUB_REF_NAME}" release-assets/* \
-            --repo "${GITHUB_REPOSITORY}" --clobber
+          # gh release create auto-creates the tag at the current commit
+          # when it does not exist yet (push to main / manual dispatch),
+          # and generates the release notes from the commits since the
+          # previous tag. An existing release gets fresh assets instead.
+          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "ThyoMC Launcher $TAG" \
+              --generate-notes
+          fi

@@ -3,7 +3,7 @@
 
 Outputs, per architecture (Linux ``amd64``/``arm64``, macOS ``x86_64``/``arm64``):
 
-* macOS: ``cxw-x-thyo-launcher-1.0.0-macos-<arch>.tar.gz`` containing
+* macOS: ``cxw-x-thyo-launcher-1.0.0-macos-<arch>.zip`` containing
   ``ThyoMC Launcher.app`` (Info.plist, a wrapper that finds a Tk-capable
   python3, ``AppIcon.icns`` generated from ``wallp/logo.png``) plus the
   plain portable layout at the tar root.
@@ -12,7 +12,7 @@ Outputs, per architecture (Linux ``amd64``/``arm64``, macOS ``x86_64``/``arm64``
   it builds on any host with a plain ``python3``. Layout:
   ``/usr/lib/cxw-x-thyo/`` (launcher, assets, optional game binary),
   ``/usr/bin/cxw-x-thyo-launcher``, the desktop entry and the icon.
-* ``cxw-x-thyo-launcher-1.0.0-linux-<arch>.tar.gz`` — the portable
+* ``cxw-x-thyo-launcher-1.0.0-linux-<arch>.zip`` — the portable
   bundle: extract anywhere and run ``./cxw-x-thyo-launcher.sh``.
 
 Pass ``--game-bin`` (and optionally ``--prepare-bin``) pointing at a
@@ -38,6 +38,7 @@ import hashlib
 import io
 import struct
 import tarfile
+import zipfile
 from pathlib import Path
 
 APP_ID = "cxw-x-thyo"
@@ -197,11 +198,26 @@ def build_deb(arch: str, files: dict[str, tuple[bytes, int]], out: Path) -> Path
     return out
 
 
-def build_tarball(arch: str, files: dict[str, tuple[bytes, int]], out: Path) -> Path:
+def build_zip(arch: str, files: dict[str, tuple[bytes, int]], out: Path) -> Path:
+    """Portable .zip (Linux and macOS). Unix mode bits are preserved via
+    external_attr + create_system=3, so scripts and the game binary in
+    the bundle stay executable after extraction."""
     deb_name = f"{PACKAGE}_{VERSION}_{arch}.deb"
-    assert deb_name not in files  # tarball holds the bundle, not the .deb
-    out.write_bytes(_tar_bytes(files))
+    assert deb_name not in files  # the zip holds the bundle, not the .deb
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for name in sorted(files):
+            data, mode = files[name]
+            info = zipfile.ZipInfo(filename=name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 3  # Unix
+            info.external_attr = (mode & 0xFFFF) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, data)
     return out
+
+
+# Backwards-compatible alias (the portable bundle used to be .tar.gz).
+def build_tarball(arch: str, files: dict[str, tuple[bytes, int]], out: Path) -> Path:
+    return build_zip(arch, files, out)
 
 
 def _collect_game_files(
@@ -311,7 +327,7 @@ def gather_macos_files(
     game_bin: Path | None,
     prepare_bin: Path | None,
 ) -> dict[str, tuple[bytes, int]]:
-    """Portable macOS tarball files: the .app bundle plus the plain
+    """Portable macOS zip files: the .app bundle plus the plain
     portable layout (launcher.py + .sh) at the tar root."""
     launcher_py = LAUNCHER_DIR / "launcher.py"
     run_sh = LAUNCHER_DIR / "cxw-x-thyo-launcher.sh"
@@ -351,7 +367,7 @@ def gather_files(
     game_bin: Path | None,
     prepare_bin: Path | None,
 ) -> tuple[dict[str, tuple[bytes, int]], dict[str, tuple[bytes, int]]]:
-    """(deb data.tar files, portable tar files) for one architecture."""
+    """(deb data.tar files, portable zip files) for one architecture."""
     launcher_py = LAUNCHER_DIR / "launcher.py"
     run_sh = LAUNCHER_DIR / "cxw-x-thyo-launcher.sh"
     desktop = LAUNCHER_DIR / "desktop" / "cxw-x-thyo-launcher.desktop"
@@ -405,15 +421,15 @@ def build_all(arches, game_bin, prepare_bin, out_dir: Path, os_name: str = "linu
     built: list[Path] = []
     for arch in arches:
         if os_name == "macos":
-            tar_files = gather_macos_files(arch, game_bin, prepare_bin)
-            tar = out_dir / f"{PACKAGE}-{VERSION}-macos-{arch}.tar.gz"
-            built.append(build_tarball(arch, tar_files, tar))
+            mac_files = gather_macos_files(arch, game_bin, prepare_bin)
+            bundle = out_dir / f"{PACKAGE}-{VERSION}-macos-{arch}.zip"
+            built.append(build_zip(arch, mac_files, bundle))
             continue
         deb_files, tar_files = gather_files(arch, game_bin, prepare_bin)
         deb = out_dir / f"{PACKAGE}_{VERSION}_{arch}.deb"
         built.append(build_deb(arch, deb_files, deb))
-        tar = out_dir / f"{PACKAGE}-{VERSION}-linux-{arch}.tar.gz"
-        built.append(build_tarball(arch, tar_files, tar))
+        bundle = out_dir / f"{PACKAGE}-{VERSION}-linux-{arch}.zip"
+        built.append(build_zip(arch, tar_files, bundle))
     return built
 
 

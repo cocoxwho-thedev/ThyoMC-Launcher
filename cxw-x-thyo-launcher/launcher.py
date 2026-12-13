@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import io
 import json
 import os
 import platform
@@ -370,11 +371,16 @@ def ensure_ely_valid(account: dict, transport=None) -> dict:
 
 
 def session_path() -> Path:
-    """Where the signed-in Ely.by session is stored (owner-only file)."""
+    """Where Ely.by accounts are stored (owner-only multi-account file)."""
     override = os.environ.get(ENV_SESSION)
     if override:
         return Path(override).expanduser()
-    return settings_path().parent / "session.json"
+    return settings_path().parent / "accounts.json"
+
+
+# Backwards-readable alias: the accounts store replaced the single session.
+def accounts_path() -> Path:
+    return session_path()
 
 
 def _write_private_json(path: Path, payload: dict) -> Path:
@@ -392,35 +398,159 @@ def _write_private_json(path: Path, payload: dict) -> Path:
     return path
 
 
-def save_session(account: dict, path: Path | None = None) -> Path:
-    payload = {
+def _account_record(account: dict) -> dict:
+    return {
         **account,
         "brand": APP_NAME,
         "launcher": LAUNCHER_NAME,
         "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    return _write_private_json(path or session_path(), payload)
+
+
+def _read_accounts_file(path: Path) -> dict:
+    """Raw store: {"active_id", "accounts": [...]}; a legacy single-session
+    file (one account object at the top level) reads as a one-item store."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"active_id": None, "accounts": []}
+    if not isinstance(data, dict):
+        return {"active_id": None, "accounts": []}
+    if isinstance(data.get("accounts"), list):
+        accounts = [a for a in data["accounts"] if isinstance(a, dict) and a.get("type") == "elyby"
+                    and all(a.get(k) for k in ("username", "uuid", "access_token", "client_token"))]
+        active = data.get("active_id") or (accounts[0]["uuid"] if accounts else None)
+        return {"active_id": active, "accounts": accounts}
+    if data.get("type") == "elyby" and all(
+        data.get(k) for k in ("username", "uuid", "access_token", "client_token")
+    ):
+        return {"active_id": data["uuid"], "accounts": [data]}
+    return {"active_id": None, "accounts": []}
+
+
+def _write_accounts_file(store: dict, path: Path) -> Path:
+    payload = {
+        "brand": APP_NAME,
+        "launcher": LAUNCHER_NAME,
+        "active_id": store.get("active_id"),
+        "accounts": store.get("accounts", []),
+    }
+    return _write_private_json(path, payload)
+
+
+def load_accounts(path: Path | None = None) -> list[dict]:
+    return _read_accounts_file(path or session_path())["accounts"]
+
+
+def get_active_account(path: Path | None = None) -> dict | None:
+    store = _read_accounts_file(path or session_path())
+    for account in store["accounts"]:
+        if account.get("uuid") == store.get("active_id"):
+            return account
+    return store["accounts"][0] if store["accounts"] else None
+
+
+def save_account(account: dict, path: Path | None = None) -> Path:
+    """Add or update an account and make it the active one."""
+    target = path or session_path()
+    store = _read_accounts_file(target)
+    record = _account_record(account)
+    rest = [a for a in store["accounts"] if a.get("uuid") != record.get("uuid")]
+    store["accounts"] = rest + [record]
+    store["active_id"] = record.get("uuid")
+    return _write_accounts_file(store, target)
+
+
+def set_active_account(account_uuid: str, path: Path | None = None) -> bool:
+    target = path or session_path()
+    store = _read_accounts_file(target)
+    if not any(a.get("uuid") == account_uuid for a in store["accounts"]):
+        return False
+    store["active_id"] = account_uuid
+    _write_accounts_file(store, target)
+    return True
+
+
+def remove_account(account_uuid: str, path: Path | None = None) -> bool:
+    """Forget one account; the next saved account becomes active, if any."""
+    target = path or session_path()
+    store = _read_accounts_file(target)
+    before = len(store["accounts"])
+    store["accounts"] = [a for a in store["accounts"] if a.get("uuid") != account_uuid]
+    if len(store["accounts"]) == before:
+        return False
+    if store.get("active_id") == account_uuid:
+        store["active_id"] = store["accounts"][0]["uuid"] if store["accounts"] else None
+    _write_accounts_file(store, target)
+    return True
+
+
+def save_session(account: dict, path: Path | None = None) -> Path:
+    """Backwards-compatible name: save (upsert + activate) one account."""
+    return save_account(account, path)
 
 
 def load_session(path: Path | None = None) -> dict | None:
-    try:
-        data = json.loads((path or session_path()).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    if data.get("type") != "elyby":
-        return None
-    if not all(data.get(k) for k in ("username", "uuid", "access_token", "client_token")):
-        return None
-    return data
+    """The active Ely.by account (what Play hands to the game)."""
+    return get_active_account(path)
 
 
 def clear_session(path: Path | None = None) -> None:
+    """Forget the active account (logout); other saved accounts stay."""
+    target = path or session_path()
+    active = get_active_account(target)
+    if active is not None:
+        remove_account(str(active["uuid"]), target)
+        return
     try:
-        (path or session_path()).unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
     except OSError:
         pass
+
+
+def _get_default(url: str, timeout: float = 15) -> tuple[int, bytes]:
+    request = urllib.request.Request(
+        url, headers={"User-Agent": ELY_USER_AGENT}, method="GET"
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed Ely.by host
+            return response.status, response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, b""
+    except (urllib.error.URLError, TimeoutError):
+        return 0, b""
+
+
+def fetch_ely_skin_png(account_uuid: str, transport_get=None) -> bytes | None:
+    """The account's skin texture PNG from Ely.by, or None when unavailable.
+
+    Mirrors how the game resolves an Ely profile: session profile ->
+    textures property -> SKIN url -> texture bytes. The GUI crops the
+    face (8,8)-(16,16) out of this for the profile avatar.
+    """
+    get = transport_get or _get_default
+    undashed = str(account_uuid).replace("-", "")
+    status, body = get(f"https://authserver.ely.by/session/profile/{undashed}?unsigned=true")
+    if status != 200 or not body:
+        return None
+    try:
+        profile = json.loads(body.decode("utf-8", "replace"))
+        import base64
+
+        value = ""
+        for prop in profile.get("properties") or []:
+            if prop.get("name") == "textures":
+                value = str(prop.get("value") or "")
+                break
+        textures = json.loads(base64.b64decode(value).decode("utf-8", "replace")) if value else {}
+        skin_url = str((((textures.get("textures") or {}).get("SKIN") or {}).get("url") or ""))
+        skin_hash = skin_url.rstrip("/").rsplit("/", 1)[-1]
+    except Exception:
+        return None
+    if not skin_hash:
+        return None
+    status, png = get(f"https://textures.ely.by/textures/{skin_hash}")
+    return png if status == 200 and png else None
 
 
 def build_game_session(account: dict) -> dict:
@@ -1132,14 +1262,89 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     def progress(frac):
         events.append(("progress", frac))
 
+    # --- avatar canvases (sidebar card + account rows) ----------------------
+    # Defined before the sidebar below, whose profile card already uses it.
+    avatar_png_cache: dict[str, bytes | None] = {}
+    avatar_state = {"uuid": None}
+
+    def draw_avatar(canvas, name, account_uuid=None, size=44):
+        canvas.delete("all")
+        png = avatar_png_cache.get(account_uuid) if account_uuid else None
+        if png:
+            try:
+                from PIL import Image, ImageTk
+
+                skin = Image.open(io.BytesIO(png)).convert("RGBA")
+                face = skin.crop((8, 8, 16, 16)).resize((size, size), Image.NEAREST)
+                photo = ImageTk.PhotoImage(face)
+                canvas._photo = photo
+                canvas.create_image(size // 2, size // 2, image=photo, anchor="center")
+                return
+            except Exception:
+                pass
+        canvas.create_oval(2, 2, size - 2, size - 2, fill="#1289dc", outline="")
+        words = str(name or "").split()
+        if len(words) >= 2:
+            initials = (words[0][0] + words[1][0]).upper()
+        elif words and len(words[0]) >= 2:
+            initials = words[0][:2].upper()
+        else:
+            initials = "?"
+        canvas.create_text(
+            size // 2, size // 2 + 1, text=initials, fill="white",
+            font=(FONT, 14 if size >= 44 else 12, "bold"),
+        )
+
     # ---- sidebar -------------------------------------------------------
     sidebar = tk.Frame(root, bg=SIDEBAR_BG, width=248)
     sidebar.grid(row=0, column=0, sticky="nsew")
     sidebar.grid_propagate(False)
     sidebar.columnconfigure(0, weight=1)
 
+    # Profile card at the very top of the sidebar: avatar + name when
+    # logged in (Ely.by CxW X Thyo), a login prompt when not. "+" opens
+    # the account page to add/switch accounts; "Keluar" forgets the
+    # active account.
+    profile_card = tk.Frame(
+        sidebar, bg="#ffffff", highlightthickness=1, highlightbackground="#bfd9ee"
+    )
+    profile_card.grid(row=0, column=0, padx=16, pady=(16, 6), sticky="ew")
+    profile_card.columnconfigure(1, weight=1)
+    profile_avatar = tk.Canvas(
+        profile_card, width=44, height=44, bg="#ffffff", highlightthickness=0
+    )
+    profile_avatar.grid(row=0, column=0, padx=(10, 8), pady=8, sticky="w")
+    draw_avatar(profile_avatar, "", None, 44)
+    profile_texts = tk.Frame(profile_card, bg="#ffffff")
+    profile_texts.grid(row=0, column=1, pady=8, sticky="ew")
+    profile_name_label = tk.Label(
+        profile_texts, text="Belum login", bg="#ffffff", fg=NAVY,
+        font=(FONT, 13, "bold"), anchor="w",
+    )
+    profile_name_label.pack(anchor="w", fill="x")
+    profile_status_label = tk.Label(
+        profile_texts, text="Klik untuk login Ely.by", bg="#ffffff", fg="#7fa3c0",
+        font=(FONT, 10), anchor="w", wraplength=150,
+    )
+    profile_status_label.pack(anchor="w", fill="x")
+    profile_buttons = tk.Frame(profile_card, bg="#ffffff")
+    profile_buttons.grid(row=1, column=0, columnspan=3, padx=(10, 8), pady=(0, 8), sticky="ew")
+    card_add_btn = RoundedButton(
+        profile_buttons, "+ Tambah", command=lambda: show_page("login"), kind="secondary"
+    )
+    card_add_btn.pack(side="left", fill="x", expand=True)
+    card_add_btn.configure(width=80, height=28)
+    card_logout_btn = RoundedButton(
+        profile_buttons, "Keluar", command=lambda: _card_logout(), kind="secondary"
+    )
+    card_logout_btn.pack(side="left", fill="x", expand=True, padx=(6, 0))
+    card_logout_btn.configure(width=80, height=28)
+    for widget in (profile_avatar, profile_name_label, profile_status_label):
+        widget.bind("<Button-1>", lambda _e: show_page("login"))
+        widget.configure(cursor="hand2")
+
     logo_canvas = tk.Canvas(sidebar, bg=SIDEBAR_BG, highlightthickness=0, height=158)
-    logo_canvas.grid(row=0, column=0, padx=24, pady=(26, 2), sticky="ew")
+    logo_canvas.grid(row=1, column=0, padx=24, pady=(10, 2), sticky="ew")
 
     def draw_logo():
         logo_canvas.delete("all")
@@ -1183,18 +1388,18 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     tk.Label(
         sidebar, text="ThyoMC", bg=SIDEBAR_BG, fg=NAVY,
         font=(FONT, 26, "bold"),
-    ).grid(row=1, column=0, pady=(0, 0))
+    ).grid(row=2, column=0, pady=(0, 0))
     tk.Label(
         sidebar, text="Launcher", bg=SIDEBAR_BG, fg="#5b7d99",
         font=(FONT, 14),
-    ).grid(row=2, column=0, pady=(0, 2))
+    ).grid(row=3, column=0, pady=(0, 2))
     tk.Label(
         sidebar, text=f"v{VERSION}", bg=SIDEBAR_BG, fg="#7fa3c0",
         font=(FONT, 10, "bold"),
-    ).grid(row=3, column=0, pady=(0, 10))
+    ).grid(row=4, column=0, pady=(0, 10))
 
     divider = tk.Frame(sidebar, bg="#cfdff0", height=2)
-    divider.grid(row=4, column=0, padx=34, pady=(4, 14), sticky="ew")
+    divider.grid(row=5, column=0, padx=34, pady=(4, 14), sticky="ew")
 
     side_btns = {}
 
@@ -1208,13 +1413,13 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         side_btns[key] = btn
         return btn
 
-    game_btn = _sidebar_button(5, "game", f"▸  {GAME_TITLE}", "game")
-    settings_btn = _sidebar_button(6, "settings", "⚙  Pengaturan", "settings")
-    update_btn = _sidebar_button(7, "update", "↻  Cek Update", "update")
-    login_btn = _sidebar_button(8, "login", "Login Ely.by", "login")
+    game_btn = _sidebar_button(6, "game", f"▸  {GAME_TITLE}", "game")
+    settings_btn = _sidebar_button(7, "settings", "⚙  Pengaturan", "settings")
+    update_btn = _sidebar_button(8, "update", "↻  Cek Update", "update")
+    login_btn = _sidebar_button(9, "login", "Akun Ely.by", "login")
 
     sidebar_bottom = tk.Frame(sidebar, bg=SIDEBAR_BG)
-    sidebar_bottom.grid(row=9, column=0, padx=26, pady=(0, 22), sticky="sw")
+    sidebar_bottom.grid(row=10, column=0, padx=26, pady=(0, 22), sticky="sw")
     tk.Label(
         sidebar_bottom, text=APP_NAME, bg=SIDEBAR_BG, fg=NAVY,
         font=(FONT, 16, "bold"), anchor="w",
@@ -1228,7 +1433,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         fg="#3d7cae", font=(FONT, 11, "bold"), anchor="w",
     )
     login_side_label.pack(anchor="w", pady=(6, 0))
-    sidebar.rowconfigure(9, weight=1)
+    sidebar.rowconfigure(10, weight=1)
 
     # ---- main pages (game / settings / update share one cell) ----------
     main = tk.Frame(root, bg="#ffffff")
@@ -1590,7 +1795,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     ).grid(row=5, column=0, padx=28, pady=(0, 20), sticky="ew")
 
     settings_info = tk.Label(
-        settings_page, text="", bg="#ffffff", fg="#274b66",
+        settings_page, text="", bg="#f2f8fd", fg="#274b66",
         font=(FONT, 12), anchor="w", justify="left", wraplength=820,
     )
     settings_info.grid(row=6, column=0, padx=28, sticky="ew")
@@ -1662,14 +1867,14 @@ def run_gui(layout: Layout, extra_args=()) -> int:
 
     update_result = tk.Label(
         update_page, text="Belum dicek. Tekan “Cek Pembaruan Sekarang”.",
-        bg="#ffffff", fg="#274b66", font=(FONT, 13), anchor="w", justify="left",
+        bg="#f2f8fd", fg="#274b66", font=(FONT, 13), anchor="w", justify="left",
         wraplength=820,
     )
     update_result.grid(row=3, column=0, padx=28, sticky="ew")
 
     # ---- Login Ely.by page ---------------------------------------------------
     tk.Label(
-        login_page, text="Login Ely.by", bg="#ffffff", fg=NAVY,
+        login_page, text="Akun Ely.by", bg="#ffffff", fg=NAVY,
         font=(FONT, 28, "bold"), anchor="w",
     ).grid(row=0, column=0, padx=28, pady=(26, 4), sticky="ew")
     tk.Label(
@@ -1677,40 +1882,48 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         text="Masuk dengan akun Ely.by (CxW X Thyo) agar nama premium dan skin-mu\n"
              "terbawa ke server online. Password tidak pernah dicatat di log.",
         bg="#ffffff", fg="#5b7d99", font=(FONT, 12), anchor="w", justify="left",
-    ).grid(row=1, column=0, padx=28, pady=(0, 16), sticky="ew")
+    ).grid(row=1, column=0, padx=28, pady=(0, 12), sticky="ew")
 
     login_status = tk.Label(
-        login_page, text="", bg="#ffffff", fg="#274b66",
+        login_page, text="", bg="#f2f8fd", fg="#274b66",
         font=(FONT, 13, "bold"), anchor="w",
     )
-    login_status.grid(row=2, column=0, padx=28, pady=(0, 14), sticky="ew")
+    login_status.grid(row=2, column=0, padx=28, pady=(0, 12), sticky="ew")
+
+    accounts_list = tk.Frame(login_page, bg="#ffffff")
+    accounts_list.grid(row=3, column=0, padx=28, pady=(0, 14), sticky="ew")
+
+    tk.Label(
+        login_page, text="Tambah Akun", bg="#ffffff", fg=NAVY,
+        font=(FONT, 16, "bold"), anchor="w",
+    ).grid(row=4, column=0, padx=28, pady=(0, 8), sticky="ew")
 
     tk.Label(
         login_page, text="Username Ely.by", bg="#ffffff", fg=NAVY,
         font=(FONT, 13, "bold"), anchor="w",
-    ).grid(row=3, column=0, padx=28, pady=(0, 4), sticky="ew")
+    ).grid(row=5, column=0, padx=28, pady=(0, 4), sticky="ew")
     login_user_var = tk.StringVar()
     tk.Entry(
         login_page, textvariable=login_user_var, font=(FONT, 13),
         bg="#f2f8fd", fg=NAVY, relief="flat",
         highlightthickness=1, highlightbackground="#bfd9ee",
-    ).grid(row=4, column=0, padx=28, pady=(0, 12), sticky="ew")
+    ).grid(row=6, column=0, padx=28, pady=(0, 12), sticky="ew")
 
     tk.Label(
         login_page, text="Password", bg="#ffffff", fg=NAVY,
         font=(FONT, 13, "bold"), anchor="w",
-    ).grid(row=5, column=0, padx=28, pady=(0, 4), sticky="ew")
+    ).grid(row=7, column=0, padx=28, pady=(0, 4), sticky="ew")
     login_pass_var = tk.StringVar()
     pass_entry = tk.Entry(
         login_page, textvariable=login_pass_var, font=(FONT, 13), show="●",
         bg="#f2f8fd", fg=NAVY, relief="flat",
         highlightthickness=1, highlightbackground="#bfd9ee",
     )
-    pass_entry.grid(row=6, column=0, padx=28, pady=(0, 14), sticky="ew")
+    pass_entry.grid(row=8, column=0, padx=28, pady=(0, 14), sticky="ew")
     pass_entry.bind("<Return>", lambda _e: _login_async())
 
     login_buttons = tk.Frame(login_page, bg="#ffffff")
-    login_buttons.grid(row=7, column=0, padx=28, pady=(0, 12), sticky="ew")
+    login_buttons.grid(row=9, column=0, padx=28, pady=(0, 12), sticky="ew")
     login_buttons.columnconfigure(0, weight=3)
     login_buttons.columnconfigure(1, weight=2)
 
@@ -1737,13 +1950,19 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         threading.Thread(target=work, daemon=True).start()
 
     def _logout():
-        clear_session()
+        """Forget the active account (other saved accounts stay)."""
+        active = get_active_account()
+        if active is not None:
+            remove_account(str(active["uuid"]))
         refresh_login_labels()
-        log_append("Logout dari Ely.by. Sesi dihapus.")
+        log_append("Logout dari Ely.by. Akun aktif dihapus dari launcher.")
         messagebox.showinfo(LAUNCHER_NAME, "Kamu sudah logout dari Ely.by.", parent=root)
 
+    def _card_logout():
+        _logout()
+
     login_btn_page = RoundedButton(
-        login_buttons, "Login Ely.by", command=_login_async, kind="primary"
+        login_buttons, "Tambah Akun Ely.by", command=_login_async, kind="primary"
     )
     login_btn_page.grid(row=0, column=0, padx=(0, 12), sticky="ew")
     login_btn_page.configure(height=52)
@@ -1759,22 +1978,100 @@ def run_gui(layout: Layout, extra_args=()) -> int:
              "Sesi tersimpan aman (0600) di folder config dan diperbarui otomatis\n"
              "saat Play bila tokennya kedaluwarsa.",
         bg="#ffffff", fg="#7fa3c0", font=(FONT, 11), anchor="w", justify="left",
-    ).grid(row=8, column=0, padx=28, pady=(0, 10), sticky="ew")
+    ).grid(row=10, column=0, padx=28, pady=(0, 10), sticky="ew")
+
+    def refresh_accounts_list():
+        for child in accounts_list.winfo_children():
+            child.destroy()
+        accounts = load_accounts()
+        active = get_active_account()
+        if not accounts:
+            tk.Label(
+                accounts_list,
+                text="Belum ada akun Ely.by. Tambah akun di formulir bawah.",
+                bg="#ffffff", fg="#7fa3c0", font=(FONT, 12), anchor="w",
+            ).pack(fill="x", pady=(2, 6))
+            return
+        for account in accounts:
+            is_active = active is not None and account.get("uuid") == active.get("uuid")
+            row = tk.Frame(
+                accounts_list, bg="#e8f3fb" if is_active else "#ffffff",
+                highlightthickness=1, highlightbackground="#bfd9ee",
+            )
+            row.pack(fill="x", pady=(0, 6))
+            canvas = tk.Canvas(
+                row, width=36, height=36,
+                bg="#e8f3fb" if is_active else "#ffffff", highlightthickness=0,
+            )
+            canvas.pack(side="left", padx=(10, 8), pady=6)
+            draw_avatar(canvas, account.get("username", ""), account.get("uuid"), 36)
+            texts = tk.Frame(row, bg="#e8f3fb" if is_active else "#ffffff")
+            texts.pack(side="left", fill="x", expand=True, pady=6)
+            tk.Label(
+                texts, text=str(account.get("username", "?")), bg=texts["bg"],
+                fg=NAVY, font=(FONT, 13, "bold"), anchor="w",
+            ).pack(anchor="w", fill="x")
+            tk.Label(
+                texts, text=f"Ely.by • CxW X Thyo • {str(account.get('uuid', ''))[:8]}…",
+                bg=texts["bg"], fg="#7fa3c0", font=(FONT, 10), anchor="w",
+            ).pack(anchor="w", fill="x")
+            if is_active:
+                tk.Label(
+                    row, text="AKTIF", bg="#1289dc", fg="white",
+                    font=(FONT, 9, "bold"), padx=8, pady=2,
+                ).pack(side="right", padx=(0, 10))
+            else:
+                use_btn = RoundedButton(
+                    row, "Pakai",
+                    command=lambda u=str(account["uuid"]): (set_active_account(u), refresh_login_labels()),
+                    kind="secondary",
+                )
+                use_btn.pack(side="right", padx=(0, 10))
+                use_btn.configure(width=72, height=34)
+            out_btn = RoundedButton(
+                row, "Logout",
+                command=lambda u=str(account["uuid"]): (
+                    remove_account(u), refresh_login_labels(),
+                    log_append("Akun Ely.by dihapus dari launcher."),
+                ),
+                kind="secondary",
+            )
+            out_btn.pack(side="right", padx=(0, 6))
+            out_btn.configure(width=78, height=34)
 
     def refresh_login_labels():
         account = load_session()
+        refresh_accounts_list()
         if account:
-            login_status.config(text=f"Masuk sebagai {account['username']} (Ely.by)")
+            login_status.config(text=f"Masuk sebagai {account['username']} (Ely.by • CxW X Thyo)")
             login_side_label.config(text=f"Ely.by: {account['username']}")
+            profile_name_label.config(text=str(account["username"]))
+            profile_status_label.config(text="Ely.by • CxW X Thyo")
             logout_btn.set_enabled(True)
+            card_logout_btn.set_enabled(True)
             login_btn_page.set_enabled(True)
-            login_btn_page.set_text("Login Ely.by")
+            login_btn_page.set_text("Tambah Akun Ely.by")
+            account_uuid = str(account["uuid"])
+            if avatar_state["uuid"] != account_uuid:
+                avatar_state["uuid"] = account_uuid
+                draw_avatar(profile_avatar, account["username"], account_uuid, 44)
+                if account_uuid not in avatar_png_cache:
+                    def _fetch_avatar(uuid=account_uuid):
+                        events.append(("avatar", (uuid, fetch_ely_skin_png(uuid))))
+
+                    threading.Thread(target=_fetch_avatar, daemon=True).start()
         else:
             login_status.config(text="Belum login Ely.by")
             login_side_label.config(text="Ely.by: belum login")
+            profile_name_label.config(text="Belum login")
+            profile_status_label.config(text="Klik untuk login Ely.by")
             logout_btn.set_enabled(False)
+            card_logout_btn.set_enabled(False)
             login_btn_page.set_enabled(True)
-            login_btn_page.set_text("Login Ely.by")
+            login_btn_page.set_text("Tambah Akun Ely.by")
+            if avatar_state["uuid"] is not None:
+                avatar_state["uuid"] = None
+                draw_avatar(profile_avatar, "", None, 44)
 
     def ask_login_first():
         """Modal choice shown by Play when there is no Ely.by session."""
@@ -1887,6 +2184,15 @@ def run_gui(layout: Layout, extra_args=()) -> int:
                 refresh_login_labels()
                 log_append(payload)
                 messagebox.showerror(APP_NAME, payload, parent=root)
+            elif kind == "avatar":
+                avatar_uuid, skin_png = payload
+                avatar_png_cache[avatar_uuid] = skin_png
+                active_now = load_session()
+                if active_now and str(active_now.get("uuid")) == avatar_uuid:
+                    draw_avatar(
+                        profile_avatar, active_now.get("username", ""), avatar_uuid, 44
+                    )
+                refresh_accounts_list()
         proc = state["proc"]
         if proc is not None and proc.poll() is not None:
             code = proc.returncode

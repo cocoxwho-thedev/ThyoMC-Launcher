@@ -284,6 +284,68 @@ class LauncherCoreTest(unittest.TestCase):
         with self.assertRaises(launcher.ElyAuthError):
             launcher.ely_login("", "p", transport=bad_transport)
 
+    def test_multi_account_add_switch_remove(self):
+        def acct(name, uuid_hex):
+            return {
+                "type": "elyby",
+                "username": name,
+                "uuid": uuid_hex,
+                "access_token": f"tok-{name}",
+                "client_token": f"ct-{name}",
+            }
+
+        one = acct("Satu", "069a79f444e94726a5befca90e38aaf5")
+        two = acct("Dua", "ffc8fdc95824509e8a57c99b940fb996")
+        launcher.save_account(one)
+        launcher.save_account(two)
+        self.assertEqual([a["username"] for a in launcher.load_accounts()], ["Satu", "Dua"])
+        self.assertEqual(launcher.load_session()["username"], "Dua")
+        self.assertTrue(launcher.set_active_account(one["uuid"]))
+        self.assertEqual(launcher.load_session()["username"], "Satu")
+        # Re-saving updates in place and reactivates.
+        launcher.save_account({**two, "access_token": "tok-baru"})
+        self.assertEqual(len(launcher.load_accounts()), 2)
+        self.assertEqual(launcher.load_session()["access_token"], "tok-baru")
+        # Removing the active account promotes the next one.
+        self.assertTrue(launcher.remove_account(two["uuid"]))
+        self.assertEqual(launcher.load_session()["username"], "Satu")
+        launcher.clear_session()
+        self.assertIsNone(launcher.load_session())
+
+    def test_fetch_ely_skin_png_walks_profile_to_texture(self):
+        import base64
+
+        profile = {
+            "properties": [
+                {
+                    "name": "textures",
+                    "value": base64.b64encode(
+                        json.dumps(
+                            {"textures": {"SKIN": {"url": "http://textures.ely.by/textures/abc123"}}}
+                        ).encode()
+                    ).decode(),
+                }
+            ]
+        }
+        seen = []
+
+        def fake_get(url):
+            seen.append(url)
+            if "/session/profile/" in url:
+                return 200, json.dumps(profile).encode()
+            if url.endswith("/textures/abc123"):
+                return 200, b"\x89PNG-fake-skin"
+            return 404, b""
+
+        png = launcher.fetch_ely_skin_png(
+            "069a79f4-44e9-4726-a5be-fca90e38aaf5", transport_get=fake_get
+        )
+        self.assertEqual(png, b"\x89PNG-fake-skin")
+        self.assertIn("069a79f444e94726a5befca90e38aaf5", seen[0])
+        self.assertIsNone(
+            launcher.fetch_ely_skin_png("069a79f444e94726a5befca90e38aaf5", transport_get=lambda url: (404, b""))
+        )
+
     def test_env_game_bin_is_found_first(self):
         env = dict(os.environ)
         env[launcher.ENV_GAME_BIN] = str(self.stub_game)
@@ -343,7 +405,7 @@ class PackageBuildTest(unittest.TestCase):
                 deb_path, tar_path = built
                 self.assertEqual(deb_path.name, f"cxw-x-thyo-launcher_1.0.0_{arch}.deb")
                 self.assertEqual(
-                    tar_path.name, f"cxw-x-thyo-launcher-1.0.0-linux-{arch}.tar.gz"
+                    tar_path.name, f"cxw-x-thyo-launcher-1.0.0-linux-{arch}.zip"
                 )
                 members = _read_ar(deb_path)
                 self.assertEqual(set(members), {"debian-binary", "control.tar.gz", "data.tar.gz"})
@@ -374,14 +436,20 @@ class PackageBuildTest(unittest.TestCase):
                     self.assertIn(expected, data, expected)
                 self.assertTrue(data["./usr/bin/cxw-x-thyo-launcher"].mode & 0o111)
 
-                with tarfile.open(tar_path, "r:gz") as tf:
-                    names = tf.getnames()
-                    readme = tf.extractfile(
+                import zipfile
+
+                with zipfile.ZipFile(tar_path) as zf:
+                    names = zf.namelist()
+                    readme = zf.read(
                         f"cxw-x-thyo-launcher-1.0.0-linux-{arch}/README.txt"
-                    ).read().decode()
-                    banner_blob = tf.extractfile(
+                    ).decode()
+                    banner_blob = zf.read(
                         f"cxw-x-thyo-launcher-1.0.0-linux-{arch}/assets/rust.png"
-                    ).read()
+                    )
+                    sh_info = zf.getinfo(
+                        f"cxw-x-thyo-launcher-1.0.0-linux-{arch}/cxw-x-thyo-launcher.sh"
+                    )
+                self.assertTrue((sh_info.external_attr >> 16) & 0o111)
                 self.assertTrue(
                     any(n.endswith("/cxw-x-thyo-launcher.sh") for n in names), names
                 )
@@ -392,22 +460,24 @@ class PackageBuildTest(unittest.TestCase):
                 self.assertIn("ThyoMC Launcher", readme)
 
     def test_macos_tarball_layout_and_icon(self):
+        import zipfile
+
         built = builder.build_all(("x86_64",), self.stub_game, None, self.out, os_name="macos")
         tar_path = built[0]
         self.assertEqual(
-            tar_path.name, "cxw-x-thyo-launcher-1.0.0-macos-x86_64.tar.gz"
+            tar_path.name, "cxw-x-thyo-launcher-1.0.0-macos-x86_64.zip"
         )
         app = "cxw-x-thyo-launcher-1.0.0-macos-x86_64/ThyoMC Launcher.app"
-        with tarfile.open(tar_path, "r:gz") as tf:
-            names = tf.getnames()
-            plist = tf.extractfile(f"{app}/Contents/Info.plist").read().decode()
-            icns = tf.extractfile(f"{app}/Contents/Resources/AppIcon.icns").read()
-            wrapper = tf.getmember(f"{app}/Contents/MacOS/ThyoMC-Launcher")
+        with zipfile.ZipFile(tar_path) as zf:
+            names = zf.namelist()
+            plist = zf.read(f"{app}/Contents/Info.plist").decode()
+            icns = zf.read(f"{app}/Contents/Resources/AppIcon.icns")
+            wrapper = zf.getinfo(f"{app}/Contents/MacOS/ThyoMC-Launcher")
         self.assertIn(f"{app}/Contents/Resources/game/cxw-rust-system", names)
         self.assertIn(f"{app}/Contents/Resources/launcher.py", names)
         self.assertIn("<string>ThyoMC Launcher</string>", plist)
         self.assertIn("<string>AppIcon</string>", plist)
-        self.assertTrue(wrapper.mode & 0o111)
+        self.assertTrue((wrapper.external_attr >> 16) & 0o111)
         self.assertTrue(icns.startswith(b"icns"))
         self.assertIn(b"ic10", icns)
 

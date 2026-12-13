@@ -15,11 +15,15 @@ Di sidebar kiri, di bawah item Minecraft: Rust Edition, ada:
   `~/.config/cxw-x-thyo/settings.json`.
 - **Cek Update** — memeriksa rilis terbaru `cocoxwho-thedev/ThyoMC-Launcher` di GitHub
   dan memberi tahu bila ada versi lebih baru dari v1.0.0.
-- **Login Ely.by** — masuk dengan akun Ely.by **CxW X Thyo** (akun premium; dukung
-  format 2FA `password:token`). Sesi disimpan owner-only (0600) dan di-refresh otomatis
-  saat Play; token diteruskan ke game lewat session file sekali-pakai (`user_type: elyby`)
-  — persis format yang dibaca game. Play tanpa login tetap bisa (offline), launcher
-  menawarkannya lewat dialog dulu. Headless: `--login-ely` / `--logout` / `--whoami`.
+- **Akun Ely.by** — kartu profil di paling atas sidebar: setelah login tampil avatar
+  (wajah skin Ely.by, fallback inisial) + nama, tombol **+ Tambah** dan **Keluar**.
+  Halaman Akun Ely.by adalah pengelola multi-akun: daftar akun tersimpan dengan avatar
+  dan nama, **Pakai** untuk mengganti akun aktif, **Logout** per akun, dan formulir
+  **Tambah Akun** (dukung format 2FA `password:token`). Sesi disimpan owner-only (0600)
+  dan di-refresh otomatis saat Play; token diteruskan ke game lewat session file
+  sekali-pakai (`user_type: elyby`) — persis format yang dibaca game. Play tanpa login
+  tetap bisa (offline), launcher menawarkannya lewat dialog dulu.
+  Headless: `--login-ely` / `--logout` / `--whoami`.
 
 Saat dibuka, launcher menampilkan loading screen putih: teks biru **CxW X Thyo** di
 tengah, **By CoCo X Who?** di bawahnya, dan progress bar.
@@ -35,10 +39,10 @@ sudo apt install ./cxw-x-thyo-launcher_1.0.0_amd64.deb   # atau _arm64.deb
 Lalu buka **ThyoMC Launcher** dari menu aplikasi. Paket memasang launcher di
 `/usr/lib/cxw-x-thyo/`, perintah `cxw-x-thyo-launcher`, entri desktop, dan ikon.
 
-### Portable `.tar.gz` (amd64 / arm64)
+### Portable `.zip` (amd64 / arm64)
 
 ```sh
-tar xzf cxw-x-thyo-launcher-1.0.0-linux-amd64.tar.gz
+unzip cxw-x-thyo-launcher-1.0.0-linux-amd64.zip
 cd cxw-x-thyo-launcher-1.0.0-linux-amd64
 sudo apt install python3 python3-tk python3-pil   # sesuaikan dengan distro-mu
 ./cxw-x-thyo-launcher.sh
@@ -47,11 +51,11 @@ sudo apt install python3 python3-tk python3-pil   # sesuaikan dengan distro-mu
 
 ### macOS (Intel x86_64 dan Apple Silicon arm64)
 
-Paket `cxw-x-thyo-launcher-1.0.0-macos-<arch>.tar.gz` berisi **ThyoMC Launcher.app**
+Paket `cxw-x-thyo-launcher-1.0.0-macos-<arch>.zip` berisi **ThyoMC Launcher.app**
 (ikonnya digenerate dari `wallp/logo.png` menjadi `.icns`) plus layout portable biasa:
 
 ```sh
-tar xzf cxw-x-thyo-launcher-1.0.0-macos-arm64.tar.gz   # atau -x86_64 untuk Intel
+unzip cxw-x-thyo-launcher-1.0.0-macos-arm64.zip   # atau -x86_64 untuk Intel
 brew install python-tk python3-pil
 open "ThyoMC Launcher.app"        # atau jalankan ./cxw-x-thyo-launcher.sh
 ```
@@ -115,7 +119,7 @@ python3 cxw-x-thyo-launcher/packaging/build_packages.py --arch amd64 \
     --game-bin target/release/cxw-rust-system \
     --prepare-bin target/release/cxw-rust-prepare
 
-# macOS (Intel x86_64 / Apple Silicon arm64): .app di dalam .tar.gz
+# macOS (Intel x86_64 / Apple Silicon arm64): .app di dalam .zip
 python3 cxw-x-thyo-launcher/packaging/build_packages.py --os macos --arch arm64 \
     --game-bin target/release/cxw-rust-system \
     --prepare-bin target/release/cxw-rust-prepare
@@ -128,9 +132,12 @@ binary ELF, arsitekturnya diverifikasi terhadap `--arch`.
 Workflow `.github/workflows/cxw-x-thyo-launcher.yml` melakukan hal yang sama di runner
 per-OS/per-arsitektur (Linux amd64+arm64, macOS Intel x86_64 + Apple Silicon arm64):
 ia checkout source game dari `cocoxwho-thedev/CxW-Rust-System`, build game + prepare
-di sana, lalu buat `.deb`/`.tar.gz` Linux dan `.tar.gz` macOS berisi `.app` (dari repo
-ThyoMC-Launcher ini) yang berisi binary tersebut, dan mengunggahnya sebagai artifact
-(terlampir ke rilis pada tag `v*`).
+di sana, lalu buat `.deb` + portable `.zip` Linux dan `.zip` macOS berisi `.app` (dari repo
+ThyoMC-Launcher ini) yang berisi binary tersebut, dan mengunggahnya sebagai artifact.
+Lalu job release **otomatis membuat GitHub Release** untuk versi di `launcher.py`:
+tag `v<VERSION>` dibuat bila belum ada (push ke `main` pun cukup), release note
+digenerate otomatis dari commit, dan semua paket (`.deb`, portable `.zip` Linux,
+`.zip` macOS berisi `.app`, plus `SHA256SUMS-launcher.txt`) terlampir di sana.
 
 ## Ketergantungan
 
