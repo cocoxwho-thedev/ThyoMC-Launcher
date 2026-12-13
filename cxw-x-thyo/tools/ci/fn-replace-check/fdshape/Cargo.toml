@@ -1,0 +1,8 @@
+[package]
+name = "fnr-fdshape"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+cxw-x-thyo-mod-api = { path = ".cxw-x-thyo/sdk/api/crates/cxw-x-thyo-mod-api" }

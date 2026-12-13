@@ -1,0 +1,4 @@
+target/
+mod.wasm
+# Built by `cargo cxw-x-thyo-mod build --wasm`, which also writes [wasm] into cxw-x-thyo-mod.toml.
+Cargo.lock

@@ -1,0 +1,4 @@
+# Client failures exposed after enforcing target completion (arismoko/cxw_x_thyo#2137).
+cxw-x-thyo-client game::explosion::tests::explosion_items_parity_fixture arismoko/cxw_x_thyo#2177 harness
+cxw-x-thyo-client game::native_live_holder_tests::thousand_live_block_entity_ticks arismoko/cxw_x_thyo#2177 harness
+cxw-x-thyo-client game::remote_vehicles::tests::steering_mount_control_matches_vanilla arismoko/cxw_x_thyo#2177 harness

@@ -1,0 +1,2 @@
+# Part-state persistence, transactions and compiled guest regressions.
+cxw-x-thyo-client game::block_entity_part_state_tests::native_and_compiled_wasm_part_state_count_ticks CXW_X_THYO_WASM_FIXTURE needs

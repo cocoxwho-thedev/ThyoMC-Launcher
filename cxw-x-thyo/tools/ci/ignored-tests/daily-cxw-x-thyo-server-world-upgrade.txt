@@ -1,0 +1,2 @@
+# World-upgrade management tests for cxw-x-thyo-server.
+cxw-x-thyo-server management::tests::startup_upgrade_events_reach_a_management_client lib daily network

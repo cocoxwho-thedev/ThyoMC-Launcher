@@ -25,10 +25,10 @@ jobs:
       matrix:
         include:
           # Per arch: each package bundles that arch's game binary (built
-          # from cocoxwho-thedev/CxW-Rust-System above), so Install works
-          # straight from the package and Play runs the real game under
-          # the CxW X Thyo brand. Linux: .deb + portable .zip.
-          # macOS (Intel x86_64 and Apple Silicon arm64): .app in a .zip.
+          # from the vendored cxw-x-thyo/ game source in this repo), so
+          # Install works straight from the package and Play runs the
+          # real game under the CxW X Thyo brand. Linux: .deb + portable
+          # .zip. macOS (Intel x86_64 + Apple Silicon arm64): .app in .zip.
           - runner: ubuntu-24.04
             os: linux
             arch: amd64
@@ -43,13 +43,8 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - name: Checkout ThyoMC Launcher (this repo)
+      - name: Checkout ThyoMC Launcher (this repo, game source vendored in cxw-x-thyo/)
         uses: actions/checkout@v7
-      - name: Checkout the game source (CxW X Thyo underneath)
-        uses: actions/checkout@v7
-        with:
-          repository: cocoxwho-thedev/CxW-Rust-System
-          path: game-src
       - name: Set up Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
       # The game links ALSA (audio) and libudev (controllers) on Linux;
@@ -63,11 +58,13 @@ jobs:
           sudo apt-get install -y -qq libasound2-dev libudev-dev pkg-config
       - name: Build game and prepare tool
         shell: bash
-        working-directory: game-src
+        working-directory: cxw-x-thyo
         run: |
-          cargo build --locked --release --quiet -p cxw-rust-game --bin cxw-rust-system -p cxw-rust-prepare --bin cxw-rust-prepare
-          test -s target/release/cxw-rust-system
-          test -s target/release/cxw-rust-prepare
+          cargo build --locked --release --quiet -p cxw-x-thyo-game --bin cxw-x-thyo -p cxw-x-thyo-prepare --bin cxw-x-thyo-prepare
+          test -s target/release/cxw-x-thyo
+          test -s target/release/cxw-x-thyo-prepare
+          test -s research-lock.json
+          test -d mods/cxw-x-thyo/src/test/java/dev/cxwxthyo/parity
       - name: Install Pillow (full .icns icon sizes from logo.png)
         if: matrix.os == 'macos'
         shell: bash
@@ -78,8 +75,8 @@ jobs:
           python3 cxw-x-thyo-launcher/packaging/build_packages.py \
             --os "${{ matrix.os }}" \
             --arch "${{ matrix.arch }}" \
-            --game-bin game-src/target/release/cxw-rust-system \
-            --prepare-bin game-src/target/release/cxw-rust-prepare \
+            --game-bin cxw-x-thyo/target/release/cxw-x-thyo \
+            --prepare-bin cxw-x-thyo/target/release/cxw-x-thyo-prepare \
             --out dist-assets
           ls -la dist-assets
           # No empty artifacts (per-file check; "find -exec {} +" joins all

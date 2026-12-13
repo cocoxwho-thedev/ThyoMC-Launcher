@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CxW X Thyo
+GenericName=Game launcher
+Comment=Install and play CxW X Thyo with Ely.by support
+Exec=cxw-x-thyo-launcher
+Icon=com.cocoxwho.cxw-x-thyo-launcher
+Terminal=false
+Categories=Game;
+StartupWMClass=cxw-x-thyo-launcher

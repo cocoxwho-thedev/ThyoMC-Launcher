@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CxW X Thyo
+Comment=Minecraft: Java Edition 26.3, rewritten in Rust
+Exec=cxw-x-thyo
+Icon=cxw_x_thyo
+Terminal=false
+Categories=Game;
+StartupWMClass=cxw_x_thyo
+NoDisplay=true

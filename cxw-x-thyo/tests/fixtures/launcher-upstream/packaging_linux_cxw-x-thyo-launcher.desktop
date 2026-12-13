@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CxW X Thyo
+GenericName=Game launcher
+Comment=Install, prepare and play CxW X Thyo, Minecraft: Java Edition 26.3 rewritten in Rust
+Exec=cxw-x-thyo-launcher
+Icon=cxw_x_thyo
+Terminal=false
+Categories=Game;
+StartupWMClass=cxw-x-thyo-launcher

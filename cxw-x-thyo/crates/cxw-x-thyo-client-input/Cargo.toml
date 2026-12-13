@@ -1,0 +1,28 @@
+[package]
+name = "cxw-x-thyo-client-input"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The client's input layer: key bindings and their names, mouse, controllers, clipboard and window options"
+
+[dependencies]
+cxw-x-thyo-mod-api-macros = { path = "../cxw-x-thyo-mod-api-macros" }
+cxw-x-thyo-engine-slots = { path = "../cxw-x-thyo-engine-slots" }
+cxw-x-thyo-client-core = { path = "../cxw-x-thyo-client-core" }
+cxw-x-thyo-hooks = { path = "../cxw-x-thyo-hooks" }
+winit = "0.30.13"
+log = "0.4"
+png = "0.18"
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = { version = "3.6.1", default-features = false, features = ["wayland-data-control"] }
+
+[dev-dependencies]
+# The window icon test decodes CxW X Thyo's icon.
+cxw-x-thyo-theme = { path = "../cxw-x-thyo-theme" }
+
+[features]
+controllers = []
+
+[lints]
+workspace = true

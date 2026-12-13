@@ -1,0 +1,13 @@
+[package]
+name = "cxw-x-thyo-mcp"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The Model Context Protocol, one implementation for CxW X Thyo's three servers (cxw-x-thyo-ctl mcp, cxw-x-thyo-server mcp, cxw-x-thyo-launcher mcp)"
+
+[dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

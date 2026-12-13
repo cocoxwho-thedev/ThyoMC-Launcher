@@ -1,0 +1,2 @@
+# The behaviour records of the SDK surface (crates/cxw-x-thyo-mod-vocab/behaviours/): the gate test starts cxw-x-thyo-stage as a child.
+cxw-x-thyo-mod-api-gen a_removed_behaviour_fails_the_gate_without_a_note test:surface_diff daily child-process

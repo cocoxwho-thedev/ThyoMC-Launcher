@@ -1,0 +1,107 @@
+[
+    {
+        "DisplayName": "Accept the Minecraft EULA",
+        "Category": "CxW X Thyo:public",
+        "Subcategory": "Server:dns:1",
+        "Description": "Ticked accepts the Minecraft EULA for this server. The first start fails until it is ticked.",
+        "Keywords": "cxw_x_thyo,eula",
+        "FieldName": "CxwRustEula",
+        "InputType": "checkbox",
+        "ParamFieldName": "CxwRustEula",
+        "DefaultValue": "false",
+        "EnumValues": {
+            "False": "false",
+            "True": "true"
+        }
+    },
+    {
+        "DisplayName": "CxW X Thyo release",
+        "Category": "CxW X Thyo:public",
+        "Subcategory": "Server:dns:1",
+        "Description": "The release to install: nightly (the newest Nightly CxW X Thyo's signed releases list offers) or a tag it lists. Read at install and reinstall only.",
+        "Keywords": "cxw_x_thyo,version",
+        "FieldName": "CxwRustVersion",
+        "InputType": "text",
+        "ParamFieldName": "CxwRustVersion",
+        "DefaultValue": "nightly",
+        "EnumValues": {}
+    },
+    {
+        "DisplayName": "World name",
+        "Category": "CxW X Thyo:public",
+        "Subcategory": "Server:dns:1",
+        "Description": "The world's folder name. Read on the first start only.",
+        "Keywords": "cxw_x_thyo,world",
+        "FieldName": "CxwRustWorld",
+        "InputType": "text",
+        "ParamFieldName": "CxwRustWorld",
+        "DefaultValue": "world",
+        "EnumValues": {}
+    },
+    {
+        "DisplayName": "World seed",
+        "Category": "CxW X Thyo:public",
+        "Subcategory": "Server:dns:1",
+        "Description": "The world's seed; empty picks a random one. Read on the first start only.",
+        "Keywords": "cxw_x_thyo,seed",
+        "FieldName": "CxwRustSeed",
+        "InputType": "text",
+        "ParamFieldName": "CxwRustSeed",
+        "DefaultValue": "",
+        "EnumValues": {}
+    },
+    {
+        "DisplayName": "Whitelist",
+        "Category": "CxW X Thyo:public",
+        "Subcategory": "Server:dns:1",
+        "Description": "Ticked turns the whitelist on, as in vanilla. Read on the first start only.",
+        "Keywords": "cxw_x_thyo,whitelist",
+        "FieldName": "CxwRustWhitelist",
+        "InputType": "checkbox",
+        "ParamFieldName": "CxwRustWhitelist",
+        "DefaultValue": "true",
+        "EnumValues": {
+            "False": "false",
+            "True": "true"
+        }
+    },
+    {
+        "DisplayName": "Whitelisted players",
+        "Category": "CxW X Thyo:public",
+        "Subcategory": "Server:dns:1",
+        "Description": "Names separated by commas, added to the whitelist. Read on the first start only.",
+        "Keywords": "cxw_x_thyo,players",
+        "FieldName": "CxwRustPlayers",
+        "InputType": "text",
+        "ParamFieldName": "CxwRustPlayers",
+        "DefaultValue": "",
+        "EnumValues": {}
+    },
+    {
+        "DisplayName": "Operator",
+        "Category": "CxW X Thyo:public",
+        "Subcategory": "Server:dns:1",
+        "Description": "A player to make an operator. Read on the first start only.",
+        "Keywords": "cxw_x_thyo,op",
+        "FieldName": "CxwRustOp",
+        "InputType": "text",
+        "ParamFieldName": "CxwRustOp",
+        "DefaultValue": "",
+        "EnumValues": {}
+    },
+    {
+        "DisplayName": "Online mode",
+        "Category": "CxW X Thyo:public",
+        "Subcategory": "Server:dns:1",
+        "Description": "Ticked checks players' Minecraft accounts, as vanilla's online mode does (docs/hosting.md). Read on the first start only.",
+        "Keywords": "cxw_x_thyo,online",
+        "FieldName": "CxwRustOnline",
+        "InputType": "checkbox",
+        "ParamFieldName": "CxwRustOnline",
+        "DefaultValue": "true",
+        "EnumValues": {
+            "False": "false",
+            "True": "true"
+        }
+    }
+]

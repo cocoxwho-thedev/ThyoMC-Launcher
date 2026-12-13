@@ -1,0 +1,173 @@
+[workspace]
+exclude = ["crates/cxw-x-thyo-telemetry-server", "launcher", "crates/cxw-x-thyo-mod-registry", "third_party/wgpu-hal", "third_party/naga", "third_party/libmimalloc-sys", "tools/fixtures/paper-trace-mod"]
+members = [
+    "crates/cxw-x-thyo-guest-stack",
+    "crates/cxw-x-thyo-mod-vocab",
+    "crates/cxw-x-thyo-game-discovery",
+    "crates/cxw-x-thyo-cosmetics",
+    "crates/cxw-x-thyo-telemetry",
+    "crates/cxw-x-thyo-hooks",
+    "crates/cxw-x-thyo-mod-host",
+    "crates/cxw-x-thyo-game",
+    "crates/cxw-x-thyo-official",
+    "crates/cxw-x-thyo-heartbeat",
+    "crates/cxw-x-thyo-name-tag",
+
+    "crates/cxw-x-thyo-core",
+    "crates/cxw-x-thyo-platform",
+    "crates/cxw-x-thyo-addresses",
+    "crates/cxw-x-thyo-mod-runtime",
+    "crates/cxw-x-thyo-mod-render",
+    "docs/modding/examples",
+    "crates/cxw-x-thyo-dualsense",
+    "crates/cxw-x-thyo-narrator",
+    "crates/cxw-x-thyo-threads",
+    "crates/cxw-x-thyo-hdr",
+    "crates/cxw-x-thyo-world",
+    "crates/cxw-x-thyo-client",
+    "crates/cxw-x-thyo-engine-slots",
+    "crates/cxw-x-thyo-mod-points",
+    "crates/cxw-x-thyo-internals",
+    "crates/cxw-x-thyo-client-lib",
+    "crates/cxw-x-thyo-gameplay",
+    "crates/cxw-x-thyo-client-gameplay",
+    "crates/cxw-x-thyo-client-core",
+    "crates/cxw-x-thyo-client-input",
+    "crates/cxw-x-thyo-client-render",
+    "crates/cxw-x-thyo-command",
+    "crates/cxw-x-thyo-items",
+    "crates/cxw-x-thyo-server-files",
+    "crates/cxw-x-thyo-java-properties",
+    "crates/cxw-x-thyo-anticheat",
+    "crates/cxw-x-thyo-chat-filter",
+    "crates/cxw-x-thyo-chunk-codec",
+    # The Model Context Protocol, shared by cxw-x-thyo-ctl, cxw-x-thyo-server and the launcher.
+    "crates/cxw-x-thyo-mcp",
+    "crates/cxw-x-thyo-server",
+    "crates/cxw-x-thyo-server-launch",
+    "crates/cxw-x-thyo-bots",
+    "crates/cxw-x-thyo-assets",
+    "crates/cxw-x-thyo-protocol",
+    "crates/cxw-x-thyo-theme",
+    "crates/cxw-x-thyo-prepare",
+    "crates/cxw-x-thyo",
+    "crates/cxw-x-thyo-bench",
+    "crates/cxw-x-thyo-perf-format",
+    "crates/cxw-x-thyo-perf",
+    "crates/cxw-x-thyo-perf-share",
+    "crates/cxw-x-thyo-friends",
+    "crates/cxw-x-thyo-relay",
+    "crates/cxw-x-thyo-mod-package",
+    "crates/cxw-x-thyo-mod-wasm",
+    "crates/cxw-x-thyo-mod-api-gen",
+    "crates/cxw-x-thyo-mod-api",
+    "crates/cxw-x-thyo-mod-dimension-game",
+    "crates/cxw-x-thyo-hot-paths-game",
+    "crates/cxw-x-thyo-mod-api-macros",
+    "crates/cxw-x-thyo-mod-source",
+    "crates/cxw-x-thyo-mod-surface",
+    "crates/cxw-x-thyo-mod-api-gen/dispatch-tests",
+    "crates/cxw-x-thyo-mod-wasm/wire-loopback",
+    "crates/cargo-cxw-x-thyo-mod",
+    "crates/cxw-x-thyo-port-pack",
+    "crates/cxw-x-thyo-port-pack-cli",
+    "crates/cxw-x-thyo-shaders",
+    "crates/cxw-x-thyo-optifine",
+    "crates/cxw-x-thyo-polytone",
+    "crates/cxw-x-thyo-shader-api",
+    "crates/cxw-x-thyo-release-sign",
+    "crates/cxw-x-thyo-mod-deps",
+    "xtask",
+]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+license = "LGPL-3.0-or-later"
+rust-version = "1.95"
+
+# Ports mirror vanilla's Java signatures, index loops and nested generic types
+# one to one so they can be checked against the decompiled sources.
+[workspace.lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+needless_range_loop = "allow"
+large_enum_variant = "allow"
+
+# wgpu-hal 30.0.1 with gfx-rs/wgpu#10124: wgpu 30 creates a Vulkan descriptor
+# pool with no pool sizes while it creates the device, which Vulkan allows only
+# since 1.3.215, and Intel's Windows driver for 6th-10th gen iGPUs (HD 520/530,
+# UHD 620/630) crashes on it with an access violation (#746). It also fixes the
+# Metal backend's lookup of the CoreGraphics HDR colour space names, which handed
+# CoreGraphics a symbol's address as the string and crashed HDR output on macOS.
+# And gfx-rs/wgpu#10714: on Windows, Vulkan waits for the acquire fence only in
+# FIFO (VSync), where it was meant to pace frames; with VSync off it made every
+# frame wait for the GPU to finish the one before (#4604).
+# CxW X Thyo's own change: on NVIDIA with a Wayland surface it waits for swapchain
+# images on the CPU (swapchain/native.rs, `acquire_on_cpu`): a frame that waited for
+# one on the GPU while the compositor held it (screen capture running, KDE Wayland)
+# hung the GPU until the kernel's Xid 109 timeout lost the device. Not in Immediate,
+# where the wait cost frames and stuttered with VSync off (#20616). Its DirectX 12
+# backend also gives an intermediate texture-copy buffer's allocation back when the
+# encoder is reset, where only the resource was dropped (#20012).
+# Drop this and the folder once a wgpu release has these fixes.
+[patch.crates-io]
+wgpu-hal = { path = "third_party/wgpu-hal" }
+# naga 30.0.1, with fixes to its GLSL frontend and override branch pruning in its backend pass (THIRD_PARTY_NOTICES.md).
+naga = { path = "third_party/naga" }
+# libmimalloc-sys 0.1.49 whose mimalloc v3 counts bits without POPCNT when MSVC builds it: the
+# game died before main on CPUs without it (Core 2, #7264; THIRD_PARTY_NOTICES.md). Drop this and
+# the folder once a libmimalloc-sys release has microsoft/mimalloc#1291's fix.
+libmimalloc-sys = { path = "third_party/libmimalloc-sys" }
+
+# Line tables keep file:line in backtraces; full debug info made every
+# example and test binary hundreds of megabytes and slow to link.
+[profile.dev]
+debug = "line-tables-only"
+
+# The 512 MiB jar-boundary test still hashes every byte; run the hash kernel optimized.
+# Likewise, the API generator repeatedly parses the game's sources with syn.
+# These dependencies stay cached in CI, unlike workspace test binaries.
+[profile.dev.package.sha2]
+opt-level = 3
+
+# Fixture tests compile real wasm modules with Cranelift at runtime. Keep the
+# compiler optimized without optimizing (or weakening) the tests themselves.
+[profile.dev.package.wasmtime]
+opt-level = 3
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+
+# Packaging validates each real module repeatedly. Optimize the validator, not
+# the fixture or guest code (which use their separate cxw-x-thyo-wasm profile).
+[profile.dev.package.cxw-x-thyo-mod-package]
+opt-level = 3
+[profile.dev.package.wasmparser]
+opt-level = 3
+
+[profile.dev.package.cxw-x-thyo-mod-api-gen]
+opt-level = 3
+[profile.dev.package.syn]
+opt-level = 3
+# The perf-format tests gzip over 512 MiB; unoptimized deflate took most of their time.
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.proc-macro2]
+opt-level = 3
+[profile.release.package.cxw-x-thyo-mod-api-gen]
+opt-level = 3
+[profile.release.package.syn]
+opt-level = 3
+[profile.release.package.proc-macro2]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Optimized but quick-to-link builds for iteration: cargo build --profile fast
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

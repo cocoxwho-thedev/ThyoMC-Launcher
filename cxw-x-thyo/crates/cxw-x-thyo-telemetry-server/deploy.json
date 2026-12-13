@@ -1,0 +1,17 @@
+{
+  "$comment": "How the host (ludothinkpad, ludovic111/LifeOS nixos/ludothinkpad/cxw_x_thyo.nix) deploys this service: it rebuilds when main changes a path in watchPatterns, then checks healthcheckPath.",
+  "watchPatterns": [
+    "/crates/cxw-x-thyo-telemetry/**",
+    "/crates/cxw-x-thyo-addresses/**",
+    "/crates/cxw-x-thyo-bench/**",
+    "/crates/cxw-x-thyo-core/**",
+    "/crates/cxw-x-thyo-guest-stack/**",
+    "/crates/cxw-x-thyo-hooks/**",
+    "/crates/cxw-x-thyo-perf-format/**",
+    "/crates/cxw-x-thyo-platform/**",
+    "/crates/cxw-x-thyo/**",
+    "/crates/cxw-x-thyo-telemetry-server/**",
+    "/Cargo.toml"
+  ],
+  "healthcheckPath": "/healthz"
+}

@@ -1,0 +1,21 @@
+CxW Rust System
+===============
+
+Copyright (C) 2026 CoCo X Who? (CxW Launcher / CxW Rust System)
+
+CxW Rust System is based on ElyHorizon (https://github.com/kkerneldev/Elyhorizon),
+the Ely.by-enabled distribution of Horizon (https://github.com/horizon-rust/horizon):
+Minecraft: Java Edition 26.3 rewritten from scratch in Rust, checked against
+vanilla with differential harnesses. The Ely.by account support in this tree
+comes from ElyHorizon.
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Lesser General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version. See LICENSE for the full text, and THIRD_PARTY_NOTICES.md for
+third-party components and their licenses.
+
+CxW Rust System is an independent community project. It is not an official
+Minecraft product and is not affiliated with Mojang Studios or Microsoft.
+It contains no Mojang code or assets; game resources are prepared locally
+from the player's own legally obtained copy of Minecraft: Java Edition 26.3.

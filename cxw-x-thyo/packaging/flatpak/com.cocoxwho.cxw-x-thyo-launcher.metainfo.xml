@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.cocoxwho.cxw-x-thyo-launcher</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LGPL-3.0-or-later</project_license>
+  <name>CxW X Thyo</name>
+  <developer id="io.github.kkerneldev">
+    <name>kkerneldev</name>
+  </developer>
+  <summary>CxW X Thyo launcher with Ely.by account support</summary>
+  <description>
+    <p>Install, prepare and play CxW X Thyo, a Rust reimplementation of Minecraft: Java Edition.</p>
+    <p>Includes the native CxW X Thyo client and supports Ely.by browser sign-in and skins. Minecraft game files are prepared or downloaded at runtime.</p>
+  </description>
+  <launchable type="desktop-id">com.cocoxwho.cxw-x-thyo-launcher.desktop</launchable>
+  <url type="homepage">https://github.com/kkerneldev/CxW-Rust-System</url>
+  <url type="bugtracker">https://github.com/kkerneldev/CxW-Rust-System/issues</url>
+  <content_rating type="oars-1.1">
+    <content_attribute id="violence-cartoon">moderate</content_attribute>
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+</component>

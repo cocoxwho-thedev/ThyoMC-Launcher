@@ -1,0 +1,46 @@
+[package]
+name = "cxw-x-thyo-mod-host"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "The mod host above the engine: loading, Host implementations, registries and hook dispatch (arismoko/cxw_x_thyo#2534)"
+
+[dependencies]
+mod-render = { package = "cxw-x-thyo-mod-render", path = "../cxw-x-thyo-mod-render" }
+cxw-x-thyo-engine-slots = { path = "../cxw-x-thyo-engine-slots" }
+# Empty since #19576. Both SDK routes build this crate, so the dependency is what still builds and
+# ships `mod_points`, which launchers released before then link into every native mod.
+mod-points = { package = "cxw-x-thyo-mod-points", path = "../cxw-x-thyo-mod-points" }
+cxw-x-thyo-guest-stack = { path = "../cxw-x-thyo-guest-stack" }
+cxw-x-thyo-client = { path = "../cxw-x-thyo-client", default-features = false }
+
+cxw-x-thyo-mod-package = { path = "../cxw-x-thyo-mod-package", default-features = false, features = ["index"] }
+cxw-x-thyo-mod-wasm = { path = "../cxw-x-thyo-mod-wasm" }
+mod-api = { package = "cxw-x-thyo-mod-api", path = "../cxw-x-thyo-mod-api" }
+
+log = "0.4"
+libloading = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[lints]
+workspace = true
+
+[features]
+default = ["audio", "controllers", "cxw-x-thyo-extras"]
+audio = ["cxw-x-thyo-client/audio"]
+controllers = ["cxw-x-thyo-client/controllers"]
+cxw-x-thyo-extras = ["cxw-x-thyo-client/cxw-x-thyo-extras"]
+testing = ["cxw-x-thyo-client/testing"]
+friends = ["cxw-x-thyo-client/friends"]
+rng-trace = ["cxw-x-thyo-client/rng-trace"]
+system-allocator = ["cxw-x-thyo-client/system-allocator"]
+alloc-census = ["cxw-x-thyo-client/alloc-census"]
+windows-mimalloc = ["cxw-x-thyo-client/windows-mimalloc"]
+windows-segment-heap = ["cxw-x-thyo-client/windows-segment-heap"]
+
+[dev-dependencies]
+serde_json = "1"

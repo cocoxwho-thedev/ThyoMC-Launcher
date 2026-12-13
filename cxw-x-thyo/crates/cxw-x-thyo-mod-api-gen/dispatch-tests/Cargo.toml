@@ -1,0 +1,22 @@
+[package]
+name = "cxw-x-thyo-mod-api-gen-tests"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Generated mod API dispatch contract tests"
+
+[dependencies]
+cxw-x-thyo-core = { path = "../../cxw-x-thyo-core" }
+cxw-x-thyo-mod-api-macros = { path = "../../cxw-x-thyo-mod-api-macros" }
+cxw-x-thyo-client-core = { path = "../../cxw-x-thyo-client-core" }
+cxw-x-thyo-mod-runtime = { path = "../../cxw-x-thyo-mod-runtime" }
+log = "0.4"
+serde_json = "1"
+
+[build-dependencies]
+cxw-x-thyo-mod-api-gen = { path = ".." }
+
+[lints]
+workspace = true

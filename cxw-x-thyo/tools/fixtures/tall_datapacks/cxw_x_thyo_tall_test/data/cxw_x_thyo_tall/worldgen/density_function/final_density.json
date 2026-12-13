@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:max",
+  "left": "minecraft:overworld/final_density",
+  "right": "cxw_x_thyo_tall:peaks"
+}

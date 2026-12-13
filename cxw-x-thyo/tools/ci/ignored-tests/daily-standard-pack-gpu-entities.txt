@@ -1,0 +1,2 @@
+# Asset-free pixel assertions run on the daily GPU hosts, under with_xvfb.py (arismoko/cxw_x_thyo#4641).
+cxw-x-thyo-client-render standard_pack_gpu_entities test:standard_pack_gpu_entities daily game-boot

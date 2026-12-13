@@ -1,4 +1,4 @@
-# ThyoMC Launcher v1.0.0 — CxW X Thyo
+# ThyoMC Launcher v1.10.4 — CxW X Thyo
 
 Launcher Linux (Python/Tkinter) bernama **ThyoMC Launcher** untuk **Minecraft: Rust Edition**
 yang full-branded **CxW X Thyo**. Tampilannya mengikuti mockup: sidebar biru muda dengan
@@ -8,22 +8,38 @@ judul "Minecraft: Rust Edition", tombol utama biru besar, dan tombol "Buka Folde
 Tombol utama pertama kali bertuliskan **Install**. Setelah game terpasang tombol itu
 berubah menjadi **Play**.
 
-Di sidebar kiri, di bawah item Minecraft: Rust Edition, ada:
+Sidebar kiri hanya berisi **kartu profil** di paling atas dan dua menu:
+**Minecraft: Rust Edition** dan **Pengaturan**. Masing-masing halaman punya
+sub-navbar sendiri:
 
-- **Pengaturan** — atur **lokasi install** (folder pemilih + simpan; default
-  `/home/<user>/com.cocoxwho.thyomc`). Pilihan disimpan di
-  `~/.config/cxw-x-thyo/settings.json`.
-- **Cek Update** — memeriksa rilis terbaru `cocoxwho-thedev/ThyoMC-Launcher` di GitHub
-  dan memberi tahu bila ada versi lebih baru dari v1.0.0.
-- **Akun Ely.by** — kartu profil di paling atas sidebar: setelah login tampil avatar
-  (wajah skin Ely.by, fallback inisial) + nama, tombol **+ Tambah** dan **Keluar**.
-  Halaman Akun Ely.by adalah pengelola multi-akun: daftar akun tersimpan dengan avatar
-  dan nama, **Pakai** untuk mengganti akun aktif, **Logout** per akun, dan formulir
-  **Tambah Akun** (dukung format 2FA `password:token`). Sesi disimpan owner-only (0600)
-  dan di-refresh otomatis saat Play; token diteruskan ke game lewat session file
-  sekali-pakai (`user_type: elyby`) — persis format yang dibaca game. Play tanpa login
-  tetap bisa (offline), launcher menawarkannya lewat dialog dulu.
-  Headless: `--login-ely` / `--logout` / `--whoami`.
+- Di **Minecraft: Rust Edition**: **Play** (halaman default — banner, status,
+  tombol Install/Play) dan **Skins**.
+  - **Skins** menampilkan model **3D sungguhan** skin Ely.by akun aktif:
+    putar dengan drag kiri, geser dengan drag kanan, zoom dengan scroll, klik
+    dua kali untuk reset tampilan. Tombol **Gerakan** menyalakan animasi dan
+    menu di sampingnya memilih macamnya (Diam, Berjalan, Berlari, Melompat,
+    Jongkok, Melambai, Serang, Makan, Berenang). Ganti skin harus dari
+    **website Ely.by** (ada tombol pembuka webnya); **custom cape** bisa
+    dipasang dari file gambar PNG — cape lokal itu dipakai game (env
+    `CXW_X_THYO_OFFLINE_CAPE`) bila profil Ely.by tidak punya cape sendiri,
+    dan bisa dihapus lagi kapan saja.
+- Di **Pengaturan**: **Umum**, **Cek Pembaruan**, dan **Akun Ely.by**.
+  - **Umum** — atur **lokasi install** (folder pemilih + simpan; default
+    `/home/<user>/com.cocoxwho.thyomc`). Pilihan disimpan di
+    `~/.config/cxw-x-thyo/settings.json`.
+  - **Cek Pembaruan** — memeriksa rilis terbaru `cocoxwho-thedev/ThyoMC-Launcher`
+    di GitHub dan memberi tahu bila ada versi lebih baru dari v1.10.4.
+  - **Akun Ely.by** — pengelola multi-akun: daftar akun tersimpan dengan avatar
+    dan nama, **Pakai** untuk mengganti akun aktif, **Logout** per akun, dan
+    formulir **Tambah Akun** (dukung format 2FA `password:token`). Sesi disimpan
+    owner-only (0600) dan di-refresh otomatis saat Play; token diteruskan ke game
+    lewat session file sekali-pakai (`user_type: elyby`) — persis format yang
+    dibaca game. Play tanpa login tetap bisa (offline), launcher menawarkannya
+    lewat dialog dulu. Headless: `--login-ely` / `--logout` / `--whoami`.
+
+Kartu profil di atas sidebar menampilkan avatar (wajah skin Ely.by, fallback
+inisial) + nama akun aktif — klik kartunya membuka Pengaturan → Akun Ely.by;
+tombol **+ Tambah** membuka halaman yang sama dan **Keluar** meng-logout akun aktif.
 
 Saat dibuka, launcher menampilkan loading screen putih: teks biru **CxW X Thyo** di
 tengah, **By CoCo X Who?** di bawahnya, dan progress bar.
@@ -33,7 +49,7 @@ tengah, **By CoCo X Who?** di bawahnya, dan progress bar.
 ### Dari paket `.deb` (amd64 / arm64)
 
 ```sh
-sudo apt install ./cxw-x-thyo-launcher_1.0.0_amd64.deb   # atau _arm64.deb
+sudo apt install ./cxw-x-thyo-launcher_1.10.4_amd64.deb   # atau _arm64.deb
 ```
 
 Lalu buka **ThyoMC Launcher** dari menu aplikasi. Paket memasang launcher di
@@ -42,8 +58,8 @@ Lalu buka **ThyoMC Launcher** dari menu aplikasi. Paket memasang launcher di
 ### Portable `.zip` (amd64 / arm64)
 
 ```sh
-unzip cxw-x-thyo-launcher-1.0.0-linux-amd64.zip
-cd cxw-x-thyo-launcher-1.0.0-linux-amd64
+unzip cxw-x-thyo-launcher-1.10.4-linux-amd64.zip
+cd cxw-x-thyo-launcher-1.10.4-linux-amd64
 sudo apt install python3 python3-tk python3-pil   # sesuaikan dengan distro-mu
 ./cxw-x-thyo-launcher.sh
 ./install-desktop.sh                              # opsional: pintasan menu aplikasi
@@ -51,11 +67,11 @@ sudo apt install python3 python3-tk python3-pil   # sesuaikan dengan distro-mu
 
 ### macOS (Intel x86_64 dan Apple Silicon arm64)
 
-Paket `cxw-x-thyo-launcher-1.0.0-macos-<arch>.zip` berisi **ThyoMC Launcher.app**
+Paket `cxw-x-thyo-launcher-1.10.4-macos-<arch>.zip` berisi **ThyoMC Launcher.app**
 (ikonnya digenerate dari `wallp/logo.png` menjadi `.icns`) plus layout portable biasa:
 
 ```sh
-unzip cxw-x-thyo-launcher-1.0.0-macos-arm64.zip   # atau -x86_64 untuk Intel
+unzip cxw-x-thyo-launcher-1.10.4-macos-arm64.zip   # atau -x86_64 untuk Intel
 brew install python-tk python3-pil
 open "ThyoMC Launcher.app"        # atau jalankan ./cxw-x-thyo-launcher.sh
 ```
@@ -72,23 +88,41 @@ python3 cxw-x-thyo-launcher/launcher.py
 ## Install & Play
 
 - **Install** memasang game ke lokasi install (default
-  `/home/<user>/com.cocoxwho.thyomc`, bisa diubah di Pengaturan; `game/`, `resources/`,
-  `instance/` untuk saves/options, `state.json`). Binary yang dipasang dicari berurutan:
-  1. env `CXW_X_THYO_GAME_BIN` (+ `CXW_X_THYO_PREPARE_BIN`),
-  2. binary yang ikut dalam paket (`game/cxw-rust-system` di samping launcher),
-  3. build lokal di checkout (`target/release/`),
-  4. unduhan dari `CXW_X_THYO_GAME_URL` (template `{arch}`, `{deb_arch}`, `{version}`),
-  5. `cargo build --release -p cxw-rust-game` dari checkout.
+  `/home/<user>/com.cocoxwho.thyomc`, bisa diubah di Pengaturan; `game/`, `minecraft/`,
+  `runtime/`, `resources/`, `instance/` untuk saves/options, `state.json`), lalu
+  mengunduh runtime yang dibutuhkan Play — **tanpa perlu launcher resmi**:
+  1. Binary game dicari berurutan: env `CXW_X_THYO_GAME_BIN`
+     (+ `CXW_X_THYO_PREPARE_BIN`), binary dalam paket (`game/cxw-x-thyo`),
+     build lokal di checkout (`cxw-x-thyo/target/release/`), `cargo build`
+     dari source di `cxw-x-thyo/` bila cargo tersedia, lalu unduhan otomatis
+     paket rilis terbaru dari repo ini (yang membundel binary yang sama;
+     `CXW_X_THYO_GAME_URL` menimpa URL unduhannya bila diset). Install tidak
+     pernah meminta user memasukkan URL.
+     Instalasi juga menyalin payload prepare di samping binary:
+     `research-lock.json`, sources parity `mods/cxw-x-thyo/…`, dan bundle
+     `exporters/` precompiled bila ada.
+  2. **Minecraft: Java Edition 26.3** diunduh dari CDN publik Mojang ke
+     `minecraft/` dengan layout launcher resmi (`versions/26.3/`, `libraries/`,
+     `assets/`). Version JSON yang dipakai adalah file pinned di
+     `research-lock.json` (SHA-1 terverifikasi); client/server jar, semua
+     library untuk OS ini, asset index + semua asset object juga terverifikasi
+     SHA-1. File yang sudah benar tidak diunduh ulang (bisa dilanjut).
+  3. **Eclipse Temurin JDK 25** diunduh dari Adoptium ke `runtime/jdk-25/`
+     (SHA-256 terverifikasi; JDK — bukan JRE — karena exporter di-compile
+     dengan `javac` saat prepare pertama bila bundle-nya tidak ikut).
+     `CXW_X_THYO_JAVA_HOME` memakai JDK 25 yang sudah ada sebagai gantinya.
+  4. Prepare tool game dijalankan (`--prepare --complete --minecraft-dir …
+     --server-jar … --java-home …`) sehingga resources langsung siap.
+  Unduhan sekali ini berukuran ~800 MB; `CXW_X_THYO_SKIP_RUNTIME=1` melewati
+  langkah 2–4 (install binary saja, untuk test/CI).
 - **Play** menjalankan game dengan `--resources <resources> --game-dir <instance>`.
-  Resources belum ada? Play menjalankannya lewat prepare tool game, yang mengambil
-  asset dari **Minecraft Java Edition 26.3 milikmu sendiri** (sudah dimainkan sekali
-  dari launcher resmi) dan butuh **Java 25**. Paket ini tidak membawa file Mojang —
-  sama seperti cara game ini selalu bekerja.
+  Resources/runtime belum lengkap? Play melengkapinya otomatis dengan cara yang
+  sama seperti Install. Kamu harus memiliki lisensi Minecraft Java Edition;
+  file Mojang tidak ikut dalam paket, melainkan diunduh launcher saat Install.
 
-Nama file binary internal tetap `cxw-rust-system` karena itulah nama yang di-build
-workspace; instalasi juga membuat link `cxw-x-thyo` di sampingnya dan tombol Play
-menjalankan game lewat link itulah. Launcher-nya sendiri tetap bernama
-**ThyoMC Launcher**, dan gamenya full-branded **CxW X Thyo**.
+Binary hasil build bernama `cxw-x-thyo` dan `cxw-x-thyo-prepare` (source-nya di
+folder `cxw-x-thyo/` repo ini, full-branded CxW X Thyo). Launcher-nya sendiri tetap
+bernama **ThyoMC Launcher**, dan gamenya full-branded **CxW X Thyo**.
 
 ### Headless / script
 
@@ -97,7 +131,7 @@ python3 launcher.py --check                     # JSON: installed? tombol Instal
 python3 launcher.py --install                   # install tanpa jendela
 python3 launcher.py --play -- --creative        # argumen setelah -- diteruskan ke game
 python3 launcher.py --print-launch-command      # JSON perintah Play, tanpa menjalankan
-python3 launcher.py --version                   # ThyoMC Launcher 1.0.0
+python3 launcher.py --version                   # ThyoMC Launcher 1.10.4
 python3 launcher.py --check-update              # JSON info rilis terbaru di GitHub
 python3 launcher.py --login-ely --username NAME # login Ely.by (password disembunyikan)
 python3 launcher.py --whoami                    # status login Ely.by (JSON, tanpa token)
@@ -114,15 +148,19 @@ python3 launcher.py --logout                    # hapus sesi Ely.by
 python3 cxw-x-thyo-launcher/packaging/build_packages.py --arch amd64
 python3 cxw-x-thyo-launcher/packaging/build_packages.py --arch arm64
 
-# dengan binary asli ikut di dalam paket (disarankan untuk rilis):
+# dengan binary asli ikut di dalam paket (disarankan untuk rilis).
+# Biner di-build dari source vendor di cxw-x-thyo/:
+#   (cd cxw-x-thyo && cargo build --locked --release \
+#       -p cxw-x-thyo-game --bin cxw-x-thyo \
+#       -p cxw-x-thyo-prepare --bin cxw-x-thyo-prepare)
 python3 cxw-x-thyo-launcher/packaging/build_packages.py --arch amd64 \
-    --game-bin target/release/cxw-rust-system \
-    --prepare-bin target/release/cxw-rust-prepare
+    --game-bin cxw-x-thyo/target/release/cxw-x-thyo \
+    --prepare-bin cxw-x-thyo/target/release/cxw-x-thyo-prepare
 
 # macOS (Intel x86_64 / Apple Silicon arm64): .app di dalam .zip
 python3 cxw-x-thyo-launcher/packaging/build_packages.py --os macos --arch arm64 \
-    --game-bin target/release/cxw-rust-system \
-    --prepare-bin target/release/cxw-rust-prepare
+    --game-bin cxw-x-thyo/target/release/cxw-x-thyo \
+    --prepare-bin cxw-x-thyo/target/release/cxw-x-thyo-prepare
 ```
 
 Hasilnya di `cxw-x-thyo-launcher/dist/`. Builder `.deb` murni Python (format `ar` +
@@ -131,9 +169,10 @@ binary ELF, arsitekturnya diverifikasi terhadap `--arch`.
 
 Workflow `.github/workflows/cxw-x-thyo-launcher.yml` melakukan hal yang sama di runner
 per-OS/per-arsitektur (Linux amd64+arm64, macOS Intel x86_64 + Apple Silicon arm64):
-ia checkout source game dari `cocoxwho-thedev/CxW-Rust-System`, build game + prepare
-di sana, lalu buat `.deb` + portable `.zip` Linux dan `.zip` macOS berisi `.app` (dari repo
-ThyoMC-Launcher ini) yang berisi binary tersebut, dan mengunggahnya sebagai artifact.
+ia build game + prepare dari source vendor `cxw-x-thyo/` di repo ini, lalu buat
+`.deb` + portable `.zip` Linux dan `.zip` macOS berisi `.app` yang berisi binary
+tersebut (plus payload prepare: `research-lock.json`, sources parity di `mods/`),
+dan mengunggahnya sebagai artifact.
 Lalu job release **otomatis membuat GitHub Release** untuk versi di `launcher.py`:
 tag `v<VERSION>` dibuat bila belum ada (push ke `main` pun cukup), release note
 digenerate otomatis dari commit, dan semua paket (`.deb`, portable `.zip` Linux,
@@ -142,10 +181,14 @@ digenerate otomatis dari commit, dan semua paket (`.deb`, portable `.zip` Linux,
 ## Ketergantungan
 
 Di mesin Linux pemain: `python3` (>= 3.10), `python3-tk`, `python3-pil` (opsional tapi
-disarankan — tanpa itu banner tetap tampil via fallback Tk), `xdg-utils` (tombol
+disarankan untuk banner/avatar/preview skin yang tajam — paket Debian
+`python3-pil.imagetk` tidak diperlukan; tanpa Pillow GUI tetap jalan dengan
+fallback), `xdg-utils` (tombol
 "Buka Folder"), `libasound2t64`/`libasound2` + `libudev1` + `libvulkan1` (library runtime
 game; paket `.deb` memasangnya otomatis lewat `Depends`), plus kebutuhan game itu sendiri
-(GPU/Vulkan, Java 25 saat pertama Play).
+(GPU/Vulkan). Java tidak perlu dipasang manual: Install mengunduh JDK 25 terkelola
+(kecuali `CXW_X_THYO_JAVA_HOME` menunjuk JDK 25 yang sudah ada), dan Minecraft 26.3
+diunduh dari Mojang saat Install pertama (±800 MB, sekali saja).
 
 Proses Install/Play ditampilkan sebagai kartu progres modern (langkah berjalan +
 progress bar + persen) tanpa panel log; detail tulisan prosesnya tetap disimpan di

@@ -1,0 +1,67 @@
+{
+  "routes": {
+    "package": {
+      "program": [
+        "cxw-x-thyo-ctl",
+        "cxw-x-thyo-prepare",
+        "cxw-x-thyo-server",
+        "cxw-x-thyo-wasm-std.wasm"
+      ],
+      "checkout": [
+        "exporters/manifest.json"
+      ]
+    },
+    "package-server": {
+      "program": [
+        "cxw-x-thyo-prepare",
+        "cxw-x-thyo-server",
+        "cxw-x-thyo-wasm-std.wasm"
+      ],
+      "checkout": [
+        "exporters/manifest.json"
+      ]
+    },
+    "api": {
+      "sdk": [
+        "runtime",
+        "api"
+      ]
+    },
+    "engine": {
+      "sdk": [
+        "runtime",
+        "api",
+        "engine"
+      ]
+    }
+  },
+  "how": {
+    "cxw-x-thyo-ctl": "cargo build PROFILE -p cxw-x-thyo-client-lib --bin cxw-x-thyo-ctl",
+    "cxw-x-thyo-prepare": "cargo build PROFILE -p cxw-x-thyo-prepare",
+    "cxw-x-thyo-server": "cargo build PROFILE -p cxw-x-thyo-server",
+    "cxw-x-thyo-wasm-std.wasm": "cargo run --locked -p cargo-cxw-x-thyo-mod -- wasm-std PROGRAM_FOLDER/cxw-x-thyo-wasm-std.wasm",
+    "exporters/manifest.json": "cxw-x-thyo-prepare compile-exporters --root CHECKOUT, then copy its server, client and manifest.json into CHECKOUT/exporters/",
+    "runtime": "the SDK release of the game's exact commit",
+    "api": "the SDK release of the game's exact commit",
+    "engine": "the SDK release of the game's exact commit"
+  },
+  "members": {
+    "runtime": [
+      "cxw-x-thyo-prebuilt.json",
+      "bin/@program:cxw-x-thyo-client",
+      "deps/@dylib:cxw_x_thyo_mod_host",
+      "deps/@dylib:cxw_x_thyo_mod_wasm",
+      "deps/@dylib:mod_api",
+      "deps/@dylib:mod_vocab",
+      "deps/@dylib:mod_points"
+    ],
+    "api": [
+      "native_mod_entry.rs.template",
+      "points.json",
+      "internals.json",
+      "loops.json",
+      "deps/@rmeta:mod_api",
+      "deps/@rmeta:mod_points"
+    ]
+  }
+}

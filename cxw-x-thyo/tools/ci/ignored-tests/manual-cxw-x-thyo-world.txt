@@ -1,0 +1,4 @@
+# cxw-x-thyo-world's ignored tests that never run in the daily shards, and who runs them (README.md: `manual`).
+cxw-x-thyo-world world_io::benchmark_saving_into_a_full_region by-hand manual # microbenchmark; run with --ignored --nocapture
+cxw-x-thyo-world chunk::tests::benchmark_paletted_container_baseline by-hand manual # optimized headless timing baseline; see docs/benchmark.md
+cxw-x-thyo-world level::fluids::tests::benchmark_lava_flood by-hand manual # optimized headless lava scene timing; see docs/benchmark.md

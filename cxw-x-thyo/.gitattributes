@@ -1,0 +1,22 @@
+# Generated files that tests compare byte for byte with what they generate: LF on every OS, also
+# where Git for Windows' core.autocrlf would check them out with CRLF.
+docs/launcher-commands.md text eol=lf
+docs/cxw-x-thyo-ctl-commands.md text eol=lf
+crates/cxw-x-thyo-theme/tokens.css text eol=lf
+docs/api/*-reference.md text eol=lf
+crates/cxw-x-thyo-mod-api-gen/crossing-foreign.json text eol=lf
+# Signed roles files built into every client: one changed byte breaks the signature, so no
+# line-ending conversion on any OS.
+crates/cxw-x-thyo-release-sign/roles-*.json -text
+# The package layout's one number, read by Rust, Python and shell alike.
+crates/cxw-x-thyo-mod-package/src/sdk/package-format text eol=lf
+
+launcher/lang/*.json merge=cxw-x-thyo-lang
+crates/cxw-x-thyo-client/assets/cxw/lang/*.json merge=cxw-x-thyo-lang
+
+# The carried cxw-x-thyo-mixins patch is hashed into its tool's release tag: the same bytes on every OS.
+tools/mixins/*.patch text eol=lf
+
+# Append-only inventory/ledger tables: independent rows merge without false conflicts (CI still checks syntax and duplicates).
+tools/ci/ignored-tests/*.txt merge=union
+docs/paper-ledger.md merge=union

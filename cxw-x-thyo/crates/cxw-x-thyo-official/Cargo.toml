@@ -1,0 +1,34 @@
+[package]
+name = "cxw-x-thyo-official"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The official game executable: the platform's game with CxW X Thyo's own in-game parts plugged in (docs/layers.md)"
+
+# The binaries hold no tests (the library does): `cargo test` builds no empty test harness for them, each of which
+# linked the whole crate again. They still build for integration tests (CARGO_BIN_EXE_*) and clippy --all-targets.
+[[bin]]
+name = "cxw-x-thyo-official"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+cxw-x-thyo-addresses = { path = "../cxw-x-thyo-addresses" }
+cxw-x-thyo-game = { path = "../cxw-x-thyo-game" }
+cxw-x-thyo-platform = { path = "../cxw-x-thyo-platform" }
+cxw-x-thyo-theme = { path = "../cxw-x-thyo-theme" }
+cxw-x-thyo-heartbeat = { path = "../cxw-x-thyo-heartbeat" }
+cxw-x-thyo-friends = { path = "../cxw-x-thyo-friends", features = ["game"] }
+cxw-x-thyo-official-servers = { path = "../cxw-x-thyo-official-servers" }
+cxw-x-thyo-discord = { path = "../cxw-x-thyo-discord" }
+cxw-x-thyo-name-tag = { path = "../cxw-x-thyo-name-tag" }
+cxw-x-thyo-perf-share = { path = "../cxw-x-thyo-perf-share" }
+log = "0.4"
+
+[build-dependencies]
+# The build script runs on the host, but embeds resources based on the target OS.
+winresource = "0.1"
+
+[lints]
+workspace = true

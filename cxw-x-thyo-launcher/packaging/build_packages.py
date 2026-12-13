@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Build the Linux packages for ThyoMC Launcher v1.0.0 (CxW X Thyo).
+"""Build the Linux packages for ThyoMC Launcher v1.10.4 (CxW X Thyo).
 
 Outputs, per architecture (Linux ``amd64``/``arm64``, macOS ``x86_64``/``arm64``):
 
-* macOS: ``cxw-x-thyo-launcher-1.0.0-macos-<arch>.zip`` containing
+* macOS: ``cxw-x-thyo-launcher-1.10.4-macos-<arch>.zip`` containing
   ``ThyoMC Launcher.app`` (Info.plist, a wrapper that finds a Tk-capable
   python3, ``AppIcon.icns`` generated from ``wallp/logo.png``) plus the
   plain portable layout at the tar root.
-* ``cxw-x-thyo-launcher_1.0.0_<arch>.deb`` — a real Debian package,
+* ``cxw-x-thyo-launcher_1.10.4_<arch>.deb`` — a real Debian package,
   written with the standard library only (``ar`` + tar.gz members), so
   it builds on any host with a plain ``python3``. Layout:
   ``/usr/lib/cxw-x-thyo/`` (launcher, assets, optional game binary),
   ``/usr/bin/cxw-x-thyo-launcher``, the desktop entry and the icon.
-* ``cxw-x-thyo-launcher-1.0.0-linux-<arch>.zip`` — the portable
+* ``cxw-x-thyo-launcher-1.10.4-linux-<arch>.zip`` — the portable
   bundle: extract anywhere and run ``./cxw-x-thyo-launcher.sh``.
 
 Pass ``--game-bin`` (and optionally ``--prepare-bin``) pointing at a
@@ -26,8 +26,8 @@ Examples (from the repository root, or anywhere):
 
     python3 cxw-x-thyo-launcher/packaging/build_packages.py --arch amd64
     python3 cxw-x-thyo-launcher/packaging/build_packages.py --arch arm64 \
-        --game-bin target/release/cxw-rust-system \
-        --prepare-bin target/release/cxw-rust-prepare
+        --game-bin target/release/cxw-x-thyo \
+        --prepare-bin target/release/cxw-x-thyo-prepare
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from pathlib import Path
 
 APP_ID = "cxw-x-thyo"
 PACKAGE = "cxw-x-thyo-launcher"
-VERSION = "1.0.0"
+VERSION = "1.10.4"
 ARCHES = ("amd64", "arm64")  # Linux (.deb) naming
 MAC_ARCHES = ("x86_64", "arm64")  # macOS naming: Intel + Apple Silicon
 
@@ -68,7 +68,7 @@ echo "Pintasan terpasang: ~/.local/share/applications/cxw-x-thyo-launcher.deskto
 """
 
 README_TXT = """\
-ThyoMC Launcher 1.0.0 — CxW X Thyo: Minecraft: Rust Edition
+ThyoMC Launcher 1.10.4 — CxW X Thyo: Minecraft: Rust Edition
 ============================================================
 
 Portable (Linux amd64/arm64):
@@ -78,17 +78,16 @@ Portable (Linux amd64/arm64):
     sudo apt install python3 python3-tk python3-pil libasound2t64 libudev1 libvulkan1
 
 .deb:
-  sudo apt install ./cxw-x-thyo-launcher_1.0.0_<arch>.deb
+  sudo apt install ./cxw-x-thyo-launcher_1.10.4_<arch>.deb
   Lalu buka "ThyoMC Launcher" dari menu aplikasi.
 
 Cara pakai:
   Tombol utama bertuliskan Install sebelum game terpasang, lalu berubah
   menjadi Play. Lokasi install default /home/<user>/com.cocoxwho.thyomc
   dan bisa diubah di Pengaturan (sidebar kiri), sama seperti Cek Update.
-  Saat pertama kali Play, launcher
-  menyiapkan resources dari Minecraft Java Edition 26.3 milikmu sendiri
-  (dimainkan sekali dari launcher resmi) dengan Java 25 — paket ini
-  tidak membawa file Mojang.
+  Install mengunduh Minecraft Java Edition 26.3 dari Mojang dan JDK 25
+  (Eclipse Temurin) otomatis, lalu menyiapkan resources — tidak perlu
+  launcher resmi. Kamu harus memiliki lisensi Minecraft Java Edition.
 """
 
 
@@ -184,7 +183,7 @@ def build_deb(arch: str, files: dict[str, tuple[bytes, int]], out: Path) -> Path
         "Depends: python3 (>= 3.10), python3-tk, python3-pil, xdg-utils, "
         "libasound2t64 | libasound2, libudev1, libvulkan1\n"
         "Maintainer: CoCo X Who?\n"
-        f"Description: ThyoMC Launcher 1.0.0 — CxW X Thyo\n"
+        f"Description: ThyoMC Launcher 1.10.4 — CxW X Thyo\n"
         " Launcher untuk Minecraft: Rust Edition (CxW X Thyo).\n"
         " Tombol Install memasang game ke /home/<user>/com.cocoxwho.thyomc\n"
         " (bisa diubah di Pengaturan), lalu berubah menjadi Play.\n"
@@ -235,18 +234,36 @@ def _collect_game_files(
     wanted = {"amd64": "x86_64"}.get(arch, arch)
     if detected is not None and detected != "universal" and normalized != wanted:
         raise SystemExit(f"--game-bin adalah {detected}, bukan {arch}: {game_bin}")
-    game_files["game/cxw-rust-system"] = (game_bin.read_bytes(), 0o755)
+    game_files[f"game/{game_bin.name}"] = (game_bin.read_bytes(), 0o755)
     if prepare_bin is not None:
-        game_files["game/cxw-rust-prepare"] = (prepare_bin.read_bytes(), 0o755)
+        game_files[f"game/{prepare_bin.name}"] = (prepare_bin.read_bytes(), 0o755)
     # research-lock.json pins the prepared resources. Look beside this
     # repo first, then walking up from the game binary (a CI checkout of
-    # the game source: <src>/target/release/cxw-rust-system).
-    lock_candidates = [REPO_ROOT / "research-lock.json"]
+    # the game source: <src>/target/release/cxw-x-thyo).
+    lock_candidates = [REPO_ROOT / "cxw-x-thyo" / "research-lock.json",
+                       REPO_ROOT / "research-lock.json"]
     lock_candidates += [p / "research-lock.json" for p in game_bin.resolve().parents]
+    source_root: Path | None = None
     for lock in lock_candidates:
         if lock.is_file():
             game_files["research-lock.json"] = (lock.read_bytes(), 0o644)
+            source_root = lock.parent
             break
+    if source_root is not None:
+        # Prepare payload: the parity exporter sources the prepare tool
+        # verifies/compiles at Play time (mods/cxw-x-thyo/...), a
+        # precompiled exporters/ bundle when the build produced one,
+        # and the exporters.rs the bundle key hashes.
+        for sub in ("mods/cxw-x-thyo", "exporters"):
+            folder = source_root / sub
+            if folder.is_dir():
+                for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+                    rel = path.relative_to(source_root).as_posix()
+                    game_files[rel] = (path.read_bytes(), 0o644)
+        exporter_rs = source_root / "crates" / "cxw-x-thyo-prepare" / "src" / "exporters.rs"
+        if exporter_rs.is_file():
+            game_files["crates/cxw-x-thyo-prepare/src/exporters.rs"] = (
+                exporter_rs.read_bytes(), 0o644)
     return game_files
 
 
@@ -300,7 +317,7 @@ def _info_plist() -> bytes:
 
 
 MACOS_README = """\
-ThyoMC Launcher 1.0.0 — CxW X Thyo: Minecraft: Rust Edition (macOS)
+ThyoMC Launcher 1.10.4 — CxW X Thyo: Minecraft: Rust Edition (macOS)
 ====================================================================
 
 Buka aplikasi:

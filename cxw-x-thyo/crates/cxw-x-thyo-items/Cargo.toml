@@ -1,0 +1,27 @@
+[package]
+name = "cxw-x-thyo-items"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Blocks and items as the client knows them: block facts, item stacks and their data components, enchantments, cooldowns, bundles, and items in NBT"
+
+[dependencies]
+cxw-x-thyo-mod-package = { path = "../cxw-x-thyo-mod-package", default-features = false }
+cxw-x-thyo-client-core = { path = "../cxw-x-thyo-client-core" }
+cxw-x-thyo-core = { path = "../cxw-x-thyo-core" }
+cxw-x-thyo-world = { path = "../cxw-x-thyo-world" }
+serde = { version = "1", features = ["derive"] }
+log = "0.4"
+serde_json = { version = "1.0.151", features = ["raw_value"] }
+
+[features]
+# Test helpers (`Items::for_tests`, `enchant::tests`) for cxw-x-thyo-client's unit tests.
+test-support = []
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# The enabled-mods test names a package side (`mod_api::Side`).
+cxw-x-thyo-mod-vocab = { path = "../cxw-x-thyo-mod-vocab" }

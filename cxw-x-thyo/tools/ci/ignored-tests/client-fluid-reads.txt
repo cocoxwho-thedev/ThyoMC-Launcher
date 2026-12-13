@@ -1,0 +1,2 @@
+# Cached client entity fluid reads (arismoko/cxw_x_thyo#4697).
+cxw-x-thyo-client game::native_entity_state::tests::client_fluid_reads_use_cached_local_and_tracked_bodies lib daily resources

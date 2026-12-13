@@ -1,0 +1,2 @@
+# cxw-x-thyo-shaders's ignored tests that never run in the daily shards, and who runs them (README.md: `manual`).
+cxw-x-thyo-shaders real_packs::real_packs_read by-hand manual # needs CXW_X_THYO_TEST_SHADER_PACKS

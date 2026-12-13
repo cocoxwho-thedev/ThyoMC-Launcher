@@ -1,3 +1,6 @@
 /cxw-x-thyo-launcher/dist/
 __pycache__/
 *.py[cod]
+# Build output of the vendored game source (cxw-x-thyo/) — never commit.
+cxw-x-thyo/target/
+/cxw-x-thyo/.local/

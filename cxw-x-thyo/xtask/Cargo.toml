@@ -1,0 +1,18 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Repository tasks: cargo run -p xtask -- package BINARY OUTDIR | tokens | mixins-tool"
+
+[dependencies]
+cxw-x-thyo-mod-api-gen = { path = "../crates/cxw-x-thyo-mod-api-gen" }
+# `mixins-tool`: the pin, the carried patch and its applier, shared with the launcher.
+cxw-x-thyo-addresses = { path = "../crates/cxw-x-thyo-addresses" }
+cxw-x-thyo-mod-package = { path = "../crates/cxw-x-thyo-mod-package", default-features = false }
+cxw-x-thyo-theme = { path = "../crates/cxw-x-thyo-theme" }
+
+[lints]
+workspace = true

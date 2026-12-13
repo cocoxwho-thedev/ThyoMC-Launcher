@@ -1,0 +1,23 @@
+[package]
+name = "cxw-x-thyo-chunk-codec"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Native chunk records for opt-in world storage"
+
+[dependencies]
+getrandom = "0.3"
+cxw-x-thyo-client-lib = { path = "../cxw-x-thyo-client-lib", default-features = false }
+cxw-x-thyo-core = { path = "../cxw-x-thyo-core" }
+cxw-x-thyo-world = { path = "../cxw-x-thyo-world" }
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
+xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
+zrip = { version = "=0.8.27", default-features = false, features = ["std", "simd", "paranoid"] }
+
+[dev-dependencies]
+cxw-x-thyo-assets = { path = "../cxw-x-thyo-assets" }
+cxw-x-thyo-client-render = { path = "../cxw-x-thyo-client-render", features = ["test-support"] }
+
+[lints]
+workspace = true

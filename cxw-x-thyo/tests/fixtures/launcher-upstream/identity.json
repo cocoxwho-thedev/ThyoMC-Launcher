@@ -1,0 +1,14 @@
+{
+  "DISPLAY_NAME": "CxW X Thyo Launcher",
+  "WINDOW_TITLE": "CxW X Thyo Launcher",
+  "DESKTOP_ENTRY": "cxw-x-thyo-launcher.desktop",
+  "EXECUTABLE": "cxw-x-thyo-launcher",
+  "WINDOWS_EXECUTABLE": "cxw-x-thyo-launcher.exe",
+  "APP_ID": "cxw-x-thyo-launcher",
+  "KEYCHAIN_SERVICE": "dev.cxw-x-thyo.launcher",
+  "LOCATION_FOLDER": "cxw-x-thyo-launcher-location",
+  "LAUNCHER_FOLDER": "cxw-x-thyo-launcher",
+  "GAME_FOLDER": "cxw_x_thyo",
+  "UNINSTALL_KEY": "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CxwRustSystemLauncher",
+  "INSTALL_KEY": "Software\\CxW X Thyo\\Launcher"
+}

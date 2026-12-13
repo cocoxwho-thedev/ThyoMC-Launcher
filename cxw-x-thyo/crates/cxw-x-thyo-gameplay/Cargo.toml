@@ -1,0 +1,33 @@
+[package]
+name = "cxw-x-thyo-gameplay"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Vanilla's logical side: the gameplay the server jar holds, common code included"
+
+[dependencies]
+cxw-x-thyo-assets = { path = "../cxw-x-thyo-assets" }
+cxw-x-thyo-client-core = { path = "../cxw-x-thyo-client-core" }
+cxw-x-thyo-client-lib = { path = "../cxw-x-thyo-client-lib", default-features = false }
+cxw-x-thyo-command = { path = "../cxw-x-thyo-command" }
+cxw-x-thyo-core = { path = "../cxw-x-thyo-core" }
+cxw-x-thyo-engine-slots = { path = "../cxw-x-thyo-engine-slots" }
+cxw-x-thyo-items = { path = "../cxw-x-thyo-items" }
+cxw-x-thyo-mod-package = { path = "../cxw-x-thyo-mod-package", default-features = false }
+cxw-x-thyo-mod-runtime = { path = "../cxw-x-thyo-mod-runtime" }
+cxw-x-thyo-protocol = { path = "../cxw-x-thyo-protocol" }
+cxw-x-thyo-threads = { path = "../cxw-x-thyo-threads" }
+cxw-x-thyo-world = { path = "../cxw-x-thyo-world" }
+log = "0.4"
+mod_api = { package = "cxw-x-thyo-mod-vocab", path = "../cxw-x-thyo-mod-vocab" }
+serde_json = { version = "1.0.151", features = ["raw_value"] }
+
+[features]
+# Source retention only, as in cxw-x-thyo-client: the helper-thread profiling hooks.
+upstream-parallel-mobs = []
+# Counters cxw-x-thyo-client's tests read (`api_values::damage`, `api_values::loot_values`, `boats::TYPE_BUILDS`); never in a game build.
+test-support = []
+
+[lints]
+workspace = true

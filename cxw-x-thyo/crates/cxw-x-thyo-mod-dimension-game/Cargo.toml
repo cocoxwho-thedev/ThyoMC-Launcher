@@ -1,0 +1,23 @@
+[package]
+name = "cxw-x-thyo-mod-dimension-game"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The game with a native mod that adds levels, for tools/mod_dimensions_e2e.py"
+
+[dependencies]
+cxw-x-thyo-client = { path = "../cxw-x-thyo-client" }
+cxw-x-thyo-mod-api = { path = "../cxw-x-thyo-mod-api" }
+cxw-x-thyo-mod-package = { path = "../cxw-x-thyo-mod-package", default-features = false, features = ["index"] }
+log = "0.4"
+
+cxw-x-thyo-mod-host = { path = "../cxw-x-thyo-mod-host" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+cxw-x-thyo-mod-wasm = { path = "../cxw-x-thyo-mod-wasm", features = ["runtime-fixture"] }
+tempfile = "3"
+wat = "1.261"

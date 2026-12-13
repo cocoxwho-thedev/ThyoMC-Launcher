@@ -1,0 +1,27 @@
+[package]
+name = "cxw-x-thyo-mod-render"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Unstable native-only raw rendering places for mods"
+
+[lib]
+name = "mod_render"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cxw-x-thyo-client-render = { path = "../cxw-x-thyo-client-render", default-features = false }
+cxw-x-thyo-mod-api = { path = "../cxw-x-thyo-mod-api" }
+wgpu = { version = "30.0.1", default-features = false, features = ["std"] }
+glam = "0.30"
+bytemuck = { version = "1.24", features = ["derive"] }
+
+[build-dependencies]
+cxw-x-thyo-mod-api-gen = { path = "../cxw-x-thyo-mod-api-gen" }
+
+[lints]
+workspace = true
+
+[dependencies]
+cxw-x-thyo-mod-api-macros = { path = "../cxw-x-thyo-mod-api-macros" }
+cxw-x-thyo-engine-slots = { path = "../cxw-x-thyo-engine-slots" }

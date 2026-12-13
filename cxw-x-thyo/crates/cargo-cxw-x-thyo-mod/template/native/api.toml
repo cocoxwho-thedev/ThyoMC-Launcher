@@ -1,0 +1,11 @@
+[package]
+name = "mod-{id}"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# The pinned SDK's API crate, fetched into .cxw-x-thyo/sdk/ by any `cargo cxw-x-thyo-mod` command (the
+# launcher builds against its own copy of the same build). Any other registry dependency must be
+# pinned with `cxw-x-thyo-launcher native-lock .` before building.
+cxw-x-thyo-mod-api = { path = ".cxw-x-thyo/sdk/api/crates/cxw-x-thyo-mod-api" }
+{metadata}

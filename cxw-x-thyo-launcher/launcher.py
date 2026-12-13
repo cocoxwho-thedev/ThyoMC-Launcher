@@ -16,16 +16,35 @@ Install sources, in order:
 2. a binary bundled beside this script (``game/``, ``bin/`` or the
    script folder itself — the portable tarball / ``.deb`` layout);
 3. an already-built binary in a source checkout (``target/release``);
-4. a download from ``CXW_X_THYO_GAME_URL`` (a ``{arch}``/``{deb_arch}``/
-   ``{version}`` template pointing at one of the release archives);
-5. ``cargo build`` from a source checkout, when cargo is available.
+4. ``cargo build`` from the vendored game source in ``cxw-x-thyo/``
+   (next to this launcher folder in the repository), when cargo is
+   available;
+5. a download of this repository's latest release package (which
+   bundles the binary) — automatic, no URL to configure;
+   ``CXW_X_THYO_GAME_URL`` overrides the download URL when set.
 
-Play passes the prepared resources the game needs. Those resources are
-built by the game's own prepare tool from the player's own Minecraft
-Java Edition 26.3 install, so nothing of Mojang's ships in the package.
-When no prepared resources are found yet, Play runs the prepare tool
-first (with its JSON progress) and shows its instructions if the
-player's Minecraft/Java is missing.
+Install then also sets up everything Play needs, automatically — no
+official launcher is required:
+
+* **Minecraft: Java Edition 26.3** is downloaded from Mojang's public
+  CDN (piston-meta / piston-data / libraries.minecraft.net /
+  resources.download.minecraft.net) into ``<home>/minecraft`` in the
+  official-launcher layout (``versions/26.3/``, ``libraries/``,
+  ``assets/``). The version JSON is the exact file pinned by the game's
+  ``research-lock.json`` and every file is SHA-1-verified.
+* **Eclipse Temurin JDK 25** is downloaded from Adoptium into
+  ``<home>/runtime/jdk-25/`` (SHA-256-verified). A JDK, not a JRE,
+  because the game's exporters are compiled with ``javac`` on first
+  prepare when no precompiled bundle is shipped.
+* The game's prepare tool then builds the resources from those files
+  (``--prepare --complete`` with ``--minecraft-dir``, ``--server-jar``
+  and ``--java-home`` pointed at the downloads above), so Play works
+  straight away. ``CXW_X_THYO_SKIP_RUNTIME=1`` skips the Minecraft/Java
+  downloads (binary-only install, e.g. for tests).
+
+Play passes the prepared resources the game needs. When no prepared
+resources are found yet, Play completes any missing runtime downloads
+and runs the prepare tool first (with its JSON progress).
 
 The GUI is plain Tkinter (the ``python3-tk`` package on Debian/Ubuntu).
 Pillow (``python3-pil``) is used when present for crisp, rounded banner
@@ -49,19 +68,23 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import hashlib
 import io
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import urllib.error
 import urllib.request
 import uuid
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -69,21 +92,55 @@ from pathlib import Path
 APP_NAME = "CxW X Thyo"
 LAUNCHER_NAME = "ThyoMC Launcher"
 GAME_TITLE = "Minecraft: Rust Edition"
-VERSION = "1.0.0"
+VERSION = "1.10.4"
 # The launcher's GitHub home: Cek Update reads its latest release. The
 # game itself is CxW X Thyo underneath ThyoMC Launcher's name.
 DEFAULT_UPDATE_REPO = "cocoxwho-thedev/ThyoMC-Launcher"
 DEFAULT_INSTALL_DIRNAME = "com.cocoxwho.thyomc"
 
-# Internal file names of the compiled game. The player-facing brand of
-# this launcher is CxW X Thyo; the binaries keep the names the game
-# workspace builds them under, and an install additionally links a
-# ``cxw-x-thyo`` name next to them.
-GAME_BIN_NAME = "cxw-rust-system"
-PREPARE_BIN_NAME = "cxw-rust-prepare"
-DISPLAY_GAME_NAME = "cxw-x-thyo"
-RESOURCES_MANIFEST = "cxw-rust-resources.json"
+# File names of the compiled game: the game source vendored in
+# ``cxw-x-thyo/`` builds ``cxw-x-thyo`` / ``cxw-x-thyo-prepare``. The
+# pre-rebrand names are still recognised when locating a binary bundled
+# by an older package.
+GAME_BIN_NAME = "cxw-x-thyo"
+PREPARE_BIN_NAME = "cxw-x-thyo-prepare"
+LEGACY_GAME_BIN_NAME = "cxw-rust-system"
+LEGACY_PREPARE_BIN_NAME = "cxw-rust-prepare"
+DISPLAY_GAME_NAME = GAME_BIN_NAME
+RESOURCES_MANIFEST = "cxw-x-thyo-resources.json"
+LEGACY_RESOURCES_MANIFEST = "cxw-rust-resources.json"
 STATE_FILE = "state.json"
+
+# Pinned runtime the game needs: Minecraft: Java Edition 26.3 and a
+# Java 25 runtime (a JDK — see ensure_java). The authoritative pins live
+# in the game's research-lock.json (load_lock); these fallbacks mirror
+# the current lock so the downloads still verify when no lock file is
+# nearby (e.g. a launcher-only package).
+MINECRAFT_VERSION = "26.3"
+JAVA_MAJOR = 25
+PINNED_MANIFEST_SHA1 = "11f1aefe473eefba0af62e3286c33b692807b2eb"
+PINNED_CLIENT_SHA1 = "e877b6a07acd633fb3bb475002175cec036e7b87"
+PINNED_SERVER_SHA1 = "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c"
+ACCEPTED_MANIFEST_SHA1 = {
+    PINNED_MANIFEST_SHA1,
+    "4fe1aa1ef8da1cb95c5bad1fb98890ca56dd8ca3",
+    "702fe59163c6ee6578607daa85811d9bc9c7cc40",
+    "61fff1316bd50312624a858bbb5eb18fa45208ed",
+    "5df1795e16eea19d75b923d66ecca9ce183353c5",
+    "80608ff6753705b6a82e2cb86a5937d4d233abd4",
+    "9f67e10ed013deeaad20ac3c800652765d493408",
+    "969f7ab0ce024e8dcf95372971bcf291b34ed9f7",
+    "ead839cbccf0ddf013c3f935f2840080b5cb0d26",
+    "5f217ef4e6d440e2049d5d91ffcb09ade0da79c0",
+}
+MOJANG_VERSION_MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+MOJANG_PACKAGES_BASE = "https://piston-meta.mojang.com/v1/packages"
+MOJANG_RESOURCES_BASE = "https://resources.download.minecraft.net"
+ADOPTIUM_ASSETS_URL = (
+    "https://api.adoptium.net/v3/assets/feature_releases/{major}/ga"
+    "?architecture={arch}&heap_size=normal&image_type=jdk&jvm_impl=hotspot"
+    "&os={os}&project=jdk&vendor=eclipse"
+)
 
 ENV_HOME = "CXW_X_THYO_HOME"
 ENV_GAME_BIN = "CXW_X_THYO_GAME_BIN"
@@ -97,6 +154,12 @@ ENV_SESSION = "CXW_X_THYO_SESSION"
 ENV_NO_SPLASH = "CXW_X_THYO_NO_SPLASH"
 ENV_SPLASH_MS = "CXW_X_THYO_SPLASH_MS"
 ENV_OFFLINE = "CXW_X_THYO_OFFLINE"
+ENV_SKIP_RUNTIME = "CXW_X_THYO_SKIP_RUNTIME"
+ENV_MINECRAFT_DIR = "CXW_X_THYO_MINECRAFT_DIR"
+ENV_VERSION_JSON_URL = "CXW_X_THYO_VERSION_JSON_URL"
+ENV_JAVA_HOME = "CXW_X_THYO_JAVA_HOME"
+ENV_JAVA_URL = "CXW_X_THYO_JAVA_URL"
+ENV_JAVA_SHA256 = "CXW_X_THYO_JAVA_SHA256"
 
 # platform.machine() -> (release-archive arch, .deb arch)
 ARCHES = {
@@ -521,18 +584,20 @@ def _get_default(url: str, timeout: float = 15) -> tuple[int, bytes]:
         return 0, b""
 
 
-def fetch_ely_skin_png(account_uuid: str, transport_get=None) -> bytes | None:
-    """The account's skin texture PNG from Ely.by, or None when unavailable.
+def fetch_ely_profile_textures(account_uuid: str, transport_get=None) -> dict:
+    """The account's Ely.by textures: {"skin": png|None, "cape": png|None, "slim": bool}.
 
     Mirrors how the game resolves an Ely profile: session profile ->
-    textures property -> SKIN url -> texture bytes. The GUI crops the
-    face (8,8)-(16,16) out of this for the profile avatar.
+    textures property -> SKIN/CAPE url -> texture bytes. The GUI crops
+    the face (8,8)-(16,16) out of the skin for the profile avatar and
+    renders the full skin (plus cape) on the Skins page.
     """
+    empty = {"skin": None, "cape": None, "slim": False}
     get = transport_get or _get_default
     undashed = str(account_uuid).replace("-", "")
     status, body = get(f"https://authserver.ely.by/session/profile/{undashed}?unsigned=true")
     if status != 200 or not body:
-        return None
+        return empty
     try:
         profile = json.loads(body.decode("utf-8", "replace"))
         import base64
@@ -543,14 +608,538 @@ def fetch_ely_skin_png(account_uuid: str, transport_get=None) -> bytes | None:
                 value = str(prop.get("value") or "")
                 break
         textures = json.loads(base64.b64decode(value).decode("utf-8", "replace")) if value else {}
-        skin_url = str((((textures.get("textures") or {}).get("SKIN") or {}).get("url") or ""))
-        skin_hash = skin_url.rstrip("/").rsplit("/", 1)[-1]
+        entries = textures.get("textures") or {}
+    except Exception:
+        return empty
+
+    def _texture(kind):
+        # Ely.by texture URLs are direct storage links
+        # (http://ely.by/storage/skins/<hash>.png), not Mojang-style
+        # hash-only URLs — fetch the URL as given, like the game does.
+        # The textures.ely.by/<hash> form is only a fallback.
+        url = str((entries.get(kind) or {}).get("url") or "")
+        if not url:
+            return None
+        st, png = get(url)
+        if st == 200 and png:
+            return png
+        if url.startswith("http://"):
+            st, png = get("https://" + url[len("http://"):])
+            if st == 200 and png:
+                return png
+        hash_ = url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".png")
+        if hash_:
+            st, png = get(f"https://textures.ely.by/textures/{hash_}")
+            if st == 200 and png:
+                return png
+        return None
+
+    skin_meta = (entries.get("SKIN") or {}).get("metadata") or {}
+    return {
+        "skin": _texture("SKIN"),
+        "cape": _texture("CAPE"),
+        "slim": str(skin_meta.get("model") or "") == "slim",
+    }
+
+
+def fetch_ely_skin_png(account_uuid: str, transport_get=None) -> bytes | None:
+    """The account's skin texture PNG from Ely.by, or None when unavailable."""
+    return fetch_ely_profile_textures(account_uuid, transport_get=transport_get)["skin"]
+
+
+# Skin UV layout (classic 64x64): each part is a box (w, h, d) whose
+# faces live at a parametric origin — top=(ox+d,oy), right=(ox,oy+d),
+# front=(ox+d,oy+d), left=(ox+d+w,oy+d), back=(ox+d+w+d,oy+d). The head
+# overlay (hat) at (32,0) is the one second layer whose origin is
+# unambiguous; jacket/sleeve overlays are left to the game itself.
+_SKIN_PARTS = {
+    # name: (origin_x, origin_y, w, h, d)
+    "head": (0, 0, 8, 8, 8),
+    "torso": (16, 16, 8, 12, 4),
+    "right_arm": (40, 16, 4, 12, 4),
+    "left_arm": (32, 48, 4, 12, 4),
+    "right_leg": (4, 16, 4, 12, 4),
+    "left_leg": (16, 48, 4, 12, 4),
+}
+_HEAD_OVERLAY_ORIGIN = (32, 0)
+
+
+def _skin_faces(skin, ox, oy, w, h, d):
+    def region(x, y, ww, hh):
+        return skin.crop((x, y, x + ww, y + hh))
+
+    return {
+        "top": region(ox + d, oy, w, d),
+        "bottom": region(ox + d + w, oy, w, d),
+        "right": region(ox, oy + d, d, h),
+        "front": region(ox + d, oy + d, w, h),
+        "left": region(ox + d + w, oy + d, d, h),
+        "back": region(ox + d + w + d, oy + d, w, h),
+    }
+
+
+def _blit_quad(canvas, src, dst_pts):
+    """Paste ``src`` (a face texture) onto the parallelogram dst_pts TL,TR,BR,BL."""
+    from PIL import Image, ImageChops, ImageDraw
+
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = dst_pts
+    fw, fh = max(src.width, 1), max(src.height, 1)
+    # dst = TL + u*(TR-TL)/fw? Solve dst->src affine: src = M^-1 (dst - TL).
+    ux, uy = (x1 - x0) / fw, (y1 - y0) / fw
+    vx, vy = (x3 - x0) / fh, (y3 - y0) / fh
+    det = ux * vy - uy * vx
+    if abs(det) < 1e-9:
+        return
+    a, b = vy / det, -vx / det
+    d_, e = -uy / det, ux / det
+    c = -(a * x0 + b * y0)
+    f = -(d_ * x0 + e * y0)
+    face = src.transform(canvas.size, Image.AFFINE, (a, b, c, d_, e, f), resample=Image.NEAREST)
+    mask = Image.new("L", canvas.size, 0)
+    ImageDraw.Draw(mask).polygon([(x0, y0), (x1, y1), (x2, y2), (x3, y3)], fill=255)
+    face.putalpha(ImageChops.multiply(face.split()[3], mask))
+    canvas.alpha_composite(face)
+
+
+def render_skin_preview(skin_png, cape_png=None, *, back: bool = False, scale: int = 7):
+    """A 3D-ish preview image of a skin (front or back), or None without Pillow.
+
+    Drawn in texel space (front faces textured, top/right faces textured
+    parallelograms) then upscaled NEAREST. ``cape_png`` (Ely.by web cape
+    or the launcher's custom cape) hangs behind the torso; in back view
+    it covers the back as in game.
+    """
+    try:
+        from PIL import Image
     except Exception:
         return None
-    if not skin_hash:
+    try:
+        skin = Image.open(io.BytesIO(skin_png)).convert("RGBA")
+    except Exception:
         return None
-    status, png = get(f"https://textures.ely.by/textures/{skin_hash}")
-    return png if status == 200 and png else None
+    if skin.size == (64, 32):  # legacy: mirror right limbs into the left ones
+        full = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        full.paste(skin, (0, 0))
+        # right leg (4,16) -> left leg (16,48); right arm (40,16) -> left arm (32,48), mirrored
+        for (sx, sy, dx, dy) in ((4, 16, 16, 48), (40, 16, 32, 48)):
+            box = full.crop((sx, sy, sx + 16, sy + 16))
+            full.paste(box.transpose(Image.FLIP_LEFT_RIGHT), (dx, dy))
+        skin = full
+    if skin.size != (64, 64):
+        return None
+
+    # Model layout in texels: depth extrudes up-right by (3,-3).
+    DX, DY = 3, -3
+    W, H = 16 + DX + 1, 38
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    faces = {name: _skin_faces(skin, *spec) for name, spec in _SKIN_PARTS.items()}
+    head_over = _skin_faces(skin, *_HEAD_OVERLAY_ORIGIN, 8, 8, 8)
+    for kind in ("front", "back", "top", "right", "left"):
+        base = faces["head"][kind]
+        over = head_over[kind].copy()
+        base.alpha_composite(over)
+        faces["head"][kind] = base
+
+    def draw_part(name, faces_map, x, y):
+        w, h = _SKIN_PARTS[name][2], _SKIN_PARTS[name][3]
+        main = faces_map[name]["back" if back else "front"]
+        side = faces_map[name]["left" if back else "right"]
+        _blit_quad(canvas, side, [(x + w, y), (x + w + DX, y + DY), (x + w + DX, y + h + DY), (x + w, y + h)])
+        _blit_quad(canvas, faces_map[name]["top"], [(x, y), (x + DX, y + DY), (x + w + DX, y + DY), (x + w, y)])
+        _blit_quad(canvas, main, [(x, y), (x + w, y), (x + w, y + h), (x, y + h)])
+
+    def draw_cape():
+        if not cape_png:
+            return
+        try:
+            cape = Image.open(io.BytesIO(cape_png)).convert("RGBA")
+        except Exception:
+            return
+        # Cape texture front face is the (0,0)-(10,16) region (64x32 sheet).
+        cw = min(10, cape.width)
+        ch = min(16, cape.height)
+        face = cape.crop((0, 0, cw, ch))
+        x0, y0 = 4 + (8 - cw) // 2, 12
+        _blit_quad(canvas, face, [(x0, y0), (x0 + cw, y0), (x0 + cw, y0 + ch), (x0, y0 + ch)])
+
+    # Draw order: legs, cape (front view: behind torso), arms, torso,
+    # head. In back view the cape is drawn over the torso back instead.
+    # Viewer-left shows the character's right limbs in front view and
+    # the left limbs in back view.
+    leg_l = "right_leg" if back else "left_leg"   # viewer-left leg
+    leg_r = "left_leg" if back else "right_leg"
+    arm_l = "left_arm" if back else "right_arm"   # viewer-left arm (character right in front view)
+    arm_r = "right_arm" if back else "left_arm"
+    draw_part(leg_l, faces, 4, 24)
+    draw_part(leg_r, faces, 8, 24)
+    if not back:
+        draw_cape()
+    draw_part(arm_l, faces, 0, 12)
+    draw_part("torso", faces, 4, 12)
+    draw_part(arm_r, faces, 12, 12)
+    if back:
+        draw_cape()
+    draw_part("head", faces, 4, 4)
+    result = canvas.resize((W * scale, H * scale), Image.NEAREST)
+    return result
+
+
+# --------------------------------------------------------------------------
+# True-3D skin preview: box parts with pivots, per-face perspective
+# texturing, painter sorting, and pose/animation support (walk, run,
+# jump, sneak, wave, attack, eat, swim). Pure Pillow; render_skin_3d is
+# headless-testable like the flat preview above.
+
+SKIN_ANIMATIONS = {
+    "diam": "Diam (idle)",
+    "jalan": "Berjalan",
+    "lari": "Berlari",
+    "lompat": "Melompat",
+    "jongkok": "Jongkok",
+    "lambai": "Melambai",
+    "serang": "Serang",
+    "makan": "Makan",
+    "berenang": "Berenang",
+}
+
+# part: (pivot, box min, box max, uv origin, w, h, d) — box coords are
+# relative to the pivot, in texels; character faces +z, up is +y.
+_PART_BOXES = {
+    "head": ((0, 24, 0), (-4, 0, -4), (4, 8, 4), (0, 0), 8, 8, 8),
+    "torso": ((0, 12, 0), (-4, 0, -2), (4, 12, 2), (16, 16), 8, 12, 4),
+    "right_arm": ((-4, 24, 0), (-4, -12, -2), (0, 0, 2), (40, 16), 4, 12, 4),
+    "left_arm": ((4, 24, 0), (0, -12, -2), (4, 0, 2), (32, 48), 4, 12, 4),
+    "right_leg": ((-2, 12, 0), (-2, -12, -2), (2, 0, 2), (4, 16), 4, 12, 4),
+    "left_leg": ((2, 12, 0), (-2, -12, -2), (2, 0, 2), (16, 48), 4, 12, 4),
+}
+_UPPER_PARTS = {"head", "torso", "right_arm", "left_arm"}
+_HIP = (0.0, 12.0, 0.0)
+
+
+def _neutral_pose() -> dict:
+    pose = {name: (0.0, 0.0, 0.0) for name in _PART_BOXES}
+    pose.update({"body_pitch": 0.0, "body_yaw": 0.0, "root_y": 0.0,
+                 "root_pitch": 0.0, "cape_sway": 0.0})
+    return pose
+
+
+def _animation_pose(name: str, t: float) -> dict:
+    """Joint angles (radians) for animation ``name`` at time ``t`` seconds."""
+    import math
+
+    pose = _neutral_pose()
+    s = math.sin
+    if name == "diam":
+        pose["right_arm"] = (0.05 * s(t * 1.7), 0, 0.03)
+        pose["left_arm"] = (0.05 * s(t * 1.7 + 0.4), 0, -0.03)
+        pose["head"] = (0.03 * s(t * 1.7 + 1.0), 0.18 * s(t * 0.45), 0)
+        pose["root_y"] = 0.15 * s(t * 1.7)
+    elif name == "jalan":
+        ph = t * 2 * math.pi / 1.0
+        pose["right_leg"] = (0.75 * s(ph), 0, 0)
+        pose["left_leg"] = (-0.75 * s(ph), 0, 0)
+        pose["right_arm"] = (-0.65 * s(ph), 0, 0.04)
+        pose["left_arm"] = (0.65 * s(ph), 0, -0.04)
+        pose["root_y"] = 0.3 * s(2 * ph)
+        pose["head"] = (0, 0.08 * s(ph), 0)
+    elif name == "lari":
+        ph = t * 2 * math.pi / 0.62
+        pose["right_leg"] = (1.15 * s(ph), 0, 0)
+        pose["left_leg"] = (-1.15 * s(ph), 0, 0)
+        pose["right_arm"] = (-0.5 - 0.9 * s(ph), 0, 0.08)
+        pose["left_arm"] = (-0.5 + 0.9 * s(ph), 0, -0.08)
+        pose["body_pitch"] = 0.22
+        pose["root_y"] = 0.8 * s(2 * ph)
+        pose["head"] = (-0.15, 0, 0)
+    elif name == "lompat":
+        period = 1.4
+        p = (t % period) / period
+        air = s(math.pi * p)
+        pose["root_y"] = 7.0 * air
+        pose["right_leg"] = (-1.0 * air, 0, 0)
+        pose["left_leg"] = (0.55 * air, 0, 0)
+        pose["right_arm"] = (-2.2 * air, 0, -0.35 * air)
+        pose["left_arm"] = (-2.0 * air, 0, 0.35 * air)
+        pose["body_pitch"] = 0.15 * air
+        pose["head"] = (-0.2 * air, 0, 0)
+    elif name == "jongkok":
+        pose["body_pitch"] = 0.65 + 0.02 * s(t * 1.3)
+        pose["head"] = (-0.35, 0, 0)
+        pose["right_arm"] = (-0.55, 0, 0.05)
+        pose["left_arm"] = (-0.55, 0, -0.05)
+        pose["right_leg"] = (-0.5, 0, 0)
+        pose["left_leg"] = (0.35, 0, 0)
+        pose["root_y"] = -2.2
+    elif name == "lambai":
+        pose["right_arm"] = (-0.2, 0, -2.7 + 0.45 * s(t * 7))
+        pose["left_arm"] = (0.05 * s(t * 1.7), 0, -0.03)
+        pose["head"] = (0, 0.15 * s(t * 0.8), 0.12)
+    elif name == "serang":
+        ph = t * 2 * math.pi / 0.95
+        swing = s(ph - 1.1)
+        pose["right_arm"] = (-1.5 + 1.25 * swing, 0, -0.15)
+        pose["left_arm"] = (0.4 * s(ph), 0, 0.1)
+        pose["body_yaw"] = 0.35 * swing
+        pose["head"] = (0, -0.18 * swing, 0)
+    elif name == "makan":
+        pose["right_arm"] = (-2.0 + 0.55 * s(t * 4.5), 0, -0.25)
+        pose["left_arm"] = (-0.3, 0, -0.05)
+        pose["head"] = (0.25 + 0.18 * s(t * 4.5 + 0.6), 0, 0)
+    elif name == "berenang":
+        ph = t * 2 * math.pi / 1.1
+        pose["root_pitch"] = 1.35
+        pose["root_y"] = 9.0
+        pose["right_arm"] = (ph, 0, 0)
+        pose["left_arm"] = (ph + math.pi, 0, 0)
+        pose["right_leg"] = (0.45 * s(t * 9), 0, 0)
+        pose["left_leg"] = (-0.45 * s(t * 9), 0, 0)
+        pose["head"] = (-0.85, 0, 0)
+        pose["cape_sway"] = 1.0
+    return pose
+
+
+def _rx(a):
+    import math
+
+    c, s = math.cos(a), math.sin(a)
+    return ((1, 0, 0), (0, c, -s), (0, s, c))
+
+
+def _ry(a):
+    import math
+
+    c, s = math.cos(a), math.sin(a)
+    return ((c, 0, s), (0, 1, 0), (-s, 0, c))
+
+
+def _rz(a):
+    import math
+
+    c, s = math.cos(a), math.sin(a)
+    return ((c, -s, 0), (s, c, 0), (0, 0, 1))
+
+
+def _mm(A, B):
+    return tuple(
+        tuple(sum(A[i][k] * B[k][j] for k in range(3)) for j in range(3))
+        for i in range(3)
+    )
+
+
+def _mv(M, v):
+    return tuple(sum(M[i][k] * v[k] for k in range(3)) for i in range(3))
+
+
+def _euler(rx, ry, rz):
+    return _mm(_rz(rz), _mm(_ry(ry), _rx(rx)))
+
+
+def _solve_perspective(dst_pts, src_w, src_h):
+    """Coefficients mapping dst quad -> src rect (PIL PERSPECTIVE data)."""
+    src_pts = [(0, 0), (src_w, 0), (src_w, src_h), (0, src_h)]
+    rows = []
+    for (x, y), (u, v) in zip(dst_pts, src_pts):
+        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y, u])
+        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y, v])
+    n = 8
+    for col in range(n):
+        pivot = max(range(col, n), key=lambda r: abs(rows[r][col]))
+        if abs(rows[pivot][col]) < 1e-12:
+            return None
+        rows[col], rows[pivot] = rows[pivot], rows[col]
+        for r in range(n):
+            if r != col and rows[r][col]:
+                factor = rows[r][col] / rows[col][col]
+                for c in range(col, n + 1):
+                    rows[r][c] -= factor * rows[col][c]
+    return tuple(rows[i][8] / rows[i][i] for i in range(n))
+
+
+def _blit_perspective(canvas, src, dst_pts, brightness=1.0):
+    from PIL import Image, ImageChops, ImageDraw, ImageEnhance
+
+    xs = [p[0] for p in dst_pts]
+    ys = [p[1] for p in dst_pts]
+    minx, miny = int(min(xs)), int(min(ys))
+    bw = max(1, int(max(xs) - minx + 1))
+    bh = max(1, int(max(ys) - miny + 1))
+    rel = [(x - minx, y - miny) for x, y in dst_pts]
+    coeffs = _solve_perspective(rel, src.width, src.height)
+    if coeffs is None:
+        return
+    face_src = src
+    if brightness != 1.0:
+        face_src = ImageEnhance.Brightness(src).enhance(brightness)
+    face = face_src.transform((bw, bh), Image.PERSPECTIVE, coeffs, resample=Image.NEAREST)
+    mask = Image.new("L", (bw, bh), 0)
+    ImageDraw.Draw(mask).polygon(rel, fill=255)
+    alpha = ImageChops.multiply(face.split()[3], mask)
+    face.putalpha(alpha)
+    canvas.paste(face, (minx, miny), alpha)
+
+
+def _box_faces(box_min, box_max):
+    """(kind, corners, normal) per face; corners in texture order TL,TR,BR,BL."""
+    x0, y0, z0 = box_min
+    x1, y1, z1 = box_max
+    return [
+        ("front", [(x0, y1, z1), (x1, y1, z1), (x1, y0, z1), (x0, y0, z1)], (0, 0, 1)),
+        ("back", [(x1, y1, z0), (x0, y1, z0), (x0, y0, z0), (x1, y0, z0)], (0, 0, -1)),
+        ("left", [(x1, y1, z1), (x1, y1, z0), (x1, y0, z0), (x1, y0, z1)], (1, 0, 0)),
+        ("right", [(x0, y1, z0), (x0, y1, z1), (x0, y0, z1), (x0, y0, z0)], (-1, 0, 0)),
+        ("top", [(x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1)], (0, 1, 0)),
+        ("bottom", [(x0, y0, z1), (x1, y0, z1), (x1, y0, z0), (x0, y0, z0)], (0, -1, 0)),
+    ]
+
+
+def render_skin_3d(skin_png, cape_png=None, *, yaw=0.0, pitch=0.0, pan=(0.0, 0.0),
+                   zoom=1.0, pose=None, width=560, height=400):
+    """Render a real 3D view of a skin (and optional cape) with Pillow.
+
+    ``yaw``/``pitch`` orbit the camera (radians), ``pan`` is a pixel
+    offset, ``zoom`` scales. ``pose`` comes from _animation_pose (or
+    _neutral_pose). Returns a PIL Image (transparent background) or
+    None when Pillow/a valid skin is unavailable.
+    """
+    try:
+        from PIL import Image, ImageEnhance  # noqa: F401
+    except Exception:
+        return None
+    try:
+        skin = Image.open(io.BytesIO(skin_png)).convert("RGBA")
+    except Exception:
+        return None
+    if skin.size == (64, 32):
+        full = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        full.paste(skin, (0, 0))
+        for (sx, sy, dx, dy) in ((4, 16, 16, 48), (40, 16, 32, 48)):
+            box = full.crop((sx, sy, sx + 16, sy + 16))
+            full.paste(box.transpose(Image.FLIP_LEFT_RIGHT), (dx, dy))
+        skin = full
+    if skin.size != (64, 64):
+        return None
+    pose = pose or _neutral_pose()
+    width = max(int(width), 40)
+    height = max(int(height), 40)
+    canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+
+    body_m = _mm(_rx(pose.get("body_pitch", 0.0)), _ry(pose.get("body_yaw", 0.0)))
+    orbit_m = _mm(_ry(yaw), _rx(pitch + pose.get("root_pitch", 0.0)))
+    light = (0.45, 0.75, 0.65)
+    llen = (light[0] ** 2 + light[1] ** 2 + light[2] ** 2) ** 0.5
+    light = tuple(c / llen for c in light)
+
+    def to_world(part, v_local):
+        if part == "cape":
+            v = tuple(v_local)  # already in body space
+        else:
+            pivot = _PART_BOXES[part][0]
+            m = _euler(*pose.get(part, (0.0, 0.0, 0.0)))
+            v = _mv(m, v_local)
+            v = tuple(v[i] + pivot[i] for i in range(3))
+        if part in _UPPER_PARTS or part == "cape":
+            rel = tuple(v[i] - _HIP[i] for i in range(3))
+            turned = _mv(body_m, rel)
+            v = tuple(turned[i] + _HIP[i] for i in range(3))
+        v = (v[0], v[1] + pose.get("root_y", 0.0), v[2])
+        return _mv(orbit_m, v)
+
+    def face_normal(part, n_local):
+        m = _euler(*pose.get(part, (0.0, 0.0, 0.0)))
+        n = _mv(m, n_local)
+        if part in _UPPER_PARTS or part == "cape":
+            n = _mv(body_m, n)
+        return _mv(orbit_m, n)
+
+    faces = []
+
+    def add_faces(part, box_min, box_max, faces_map):
+        for kind, corners, normal in _box_faces(box_min, box_max):
+            src = faces_map[kind]
+            if src.getbbox() is None:
+                continue
+            n_view = face_normal(part, normal)
+            if n_view[2] <= 0.02:
+                continue
+            world = [to_world(part, c) for c in corners]
+            faces.append((world, src, n_view))
+
+    for part, (pivot, bmin, bmax, (ox, oy), w, h, d) in _PART_BOXES.items():
+        add_faces(part, bmin, bmax, _skin_faces(skin, ox, oy, w, h, d))
+    # Head overlay (hat), inflated by half a texel.
+    hmin = tuple(c - 0.5 for c in _PART_BOXES["head"][1])
+    hmax = tuple(c + 0.5 for c in _PART_BOXES["head"][2])
+    add_faces("head", hmin, hmax, _skin_faces(skin, *_HEAD_OVERLAY_ORIGIN, 8, 8, 8))
+
+    if cape_png:
+        try:
+            cape = Image.open(io.BytesIO(cape_png)).convert("RGBA")
+        except Exception:
+            cape = None
+        if cape is not None:
+            cw = min(10, cape.width)
+            ch = min(16, cape.height)
+            front_src = cape.crop((0, 0, cw, ch))
+            sway = pose.get("cape_sway", 0.0) * 1.5
+            top_l, top_r = (-5, 24, -2.6), (5, 24, -2.6)
+            bot_r = (5, 10, -3.4 - sway)
+            bot_l = (-5, 10, -3.4 - sway)
+            for corners, src, normal in (
+                ([top_l, top_r, bot_r, bot_l], front_src, (0, 0, -1)),
+                ([top_r, top_l, bot_l, bot_r], front_src.transpose(Image.FLIP_LEFT_RIGHT), (0, 0, 1)),
+            ):
+                n_view = face_normal("cape", normal)
+                if n_view[2] <= 0.02:
+                    continue
+                world = [to_world("cape", c) for c in corners]
+                faces.append((world, src, n_view))
+
+    unit = zoom * min(width / 26.0, height / 40.0)
+    focal = 120.0
+    base_y = height * 0.84 + pan[1]
+    center_x = width / 2 + pan[0]
+
+    def project(v):
+        d = focal - v[2]
+        s = unit * focal / d if d > 12 else unit * 3.0
+        return (center_x + v[0] * s, base_y - v[1] * s)
+
+    faces.sort(key=lambda f: sum(v[2] for v in f[0]))
+    for world, src, n_view in faces:
+        dot = sum(n_view[i] * light[i] for i in range(3))
+        brightness = 0.58 + 0.42 * max(0.0, dot)
+        _blit_perspective(canvas, src, [project(v) for v in world], brightness)
+    return canvas
+
+
+def custom_cape_path() -> Path:
+    """Where the launcher stores the user's custom cape PNG."""
+    return settings_path().parent / "cape.png"
+
+
+def load_custom_cape_png() -> bytes | None:
+    path = custom_cape_path()
+    try:
+        return path.read_bytes() if path.is_file() else None
+    except OSError:
+        return None
+
+
+def game_env(extra: dict | None = None) -> dict:
+    """Environment for the game process, with the custom cape wired in.
+
+    The game uses CXW_X_THYO_OFFLINE_CAPE when the signed-in profile
+    has no cape of its own (an Ely.by web cape still wins); the skin
+    itself always comes from the account/web, never from a local file.
+    """
+    env = dict(os.environ)
+    cape = str(load_settings().get("cape_file") or "")
+    path = Path(cape).expanduser() if cape else custom_cape_path()
+    if path.is_file():
+        env["CXW_X_THYO_OFFLINE_CAPE"] = str(path)
+    if extra:
+        env.update(extra)
+    return env
 
 
 def build_game_session(account: dict) -> dict:
@@ -613,8 +1202,41 @@ class Layout:
     def state_file(self) -> Path:
         return self.home / STATE_FILE
 
+    @property
+    def minecraft_dir(self) -> Path:
+        """Where Minecraft 26.3 is downloaded (official-launcher layout)."""
+        override = os.environ.get(ENV_MINECRAFT_DIR)
+        if override:
+            return Path(override).expanduser()
+        return self.home / "minecraft"
+
+    @property
+    def server_jar(self) -> Path:
+        return self.minecraft_dir / "server" / f"{MINECRAFT_VERSION}.jar"
+
+    @property
+    def java_dir(self) -> Path:
+        """The managed JDK 25 home (or the CXW_X_THYO_JAVA_HOME override)."""
+        override = os.environ.get(ENV_JAVA_HOME)
+        if override:
+            return Path(override).expanduser()
+        return self.home / "runtime" / f"jdk-{JAVA_MAJOR}"
+
+    @property
+    def java_bin(self) -> Path:
+        return self.java_dir / "bin" / ("java.exe" if os.name == "nt" else "java")
+
     def is_installed(self) -> bool:
         return _is_executable(self.game_binary)
+
+    def is_ready(self) -> bool:
+        """Binary present, runtime downloaded and resources prepared."""
+        return (
+            self.is_installed()
+            and minecraft_ready(self)
+            and java_ready(self)
+            and find_resources(self) is not None
+        )
 
     def read_state(self) -> dict:
         try:
@@ -649,13 +1271,19 @@ def find_asset(name: str, start: Path | None = None) -> Path | None:
 
 
 def find_source_repo(start: Path | None = None) -> Path | None:
-    """The checkout root holding crates/cxw-rust-game, walking up."""
+    """The game source root, walking up from the launcher.
+
+    In this repository the game source is vendored in ``cxw-x-thyo/``
+    next to the launcher folder; a standalone checkout (the folder
+    itself) works too.
+    """
     start = (start or launcher_dir()).resolve()
     for folder in (start, *start.parents):
-        if (folder / "crates" / "cxw-rust-game" / "Cargo.toml").is_file() and (
-            folder / "Cargo.toml"
-        ).is_file():
-            return folder
+        for cand in (folder / "cxw-x-thyo", folder):
+            if (cand / "crates" / "cxw-x-thyo-game" / "Cargo.toml").is_file() and (
+                cand / "Cargo.toml"
+            ).is_file():
+                return cand
     return None
 
 
@@ -674,20 +1302,34 @@ class GameSource:
     prepare: Path | None
     lock_file: Path | None
     description: str
+    # Folder holding research-lock.json, the mods/ parity sources and an
+    # optional precompiled exporters/ bundle (checkout root or the
+    # folder a package bundled the game into). install_game copies that
+    # payload next to the binaries: the prepare tool needs it at Play.
+    root: Path | None = None
 
 
 def _bundled_candidates(base: Path) -> list[Path]:
+    names = (GAME_BIN_NAME, LEGACY_GAME_BIN_NAME)
     return [
-        base / "game" / GAME_BIN_NAME,
-        base / "bin" / GAME_BIN_NAME,
-        base / "games" / GAME_BIN_NAME,
-        base / GAME_BIN_NAME,
+        base / sub / name
+        for sub in ("game", "bin", "games", "")
+        for name in names
     ]
 
 
 def _sibling(path: Path, src: Path) -> Path | None:
     cand = src.parent / path.name
     return cand if cand.is_file() else None
+
+
+def _prepare_sibling(game: Path) -> Path | None:
+    """The prepare binary next to a game binary (either naming era)."""
+    for name in (PREPARE_BIN_NAME, LEGACY_PREPARE_BIN_NAME):
+        cand = game.parent / name
+        if cand.is_file():
+            return cand
+    return None
 
 
 def _download_source(url_template: str, log) -> GameSource:
@@ -710,13 +1352,35 @@ def _download_source(url_template: str, log) -> GameSource:
             tf.extractall(extract)  # noqa: S202 - release archive chosen by the user
     games = sorted(p for p in extract.rglob(GAME_BIN_NAME) if p.is_file())
     if not games:
+        games = sorted(p for p in extract.rglob(LEGACY_GAME_BIN_NAME) if p.is_file())
+    if not games:
         raise RuntimeError(f"Arsip unduhan tidak berisi {GAME_BIN_NAME}: {url}")
     game = games[0]
+    lock_file = next((p for p in extract.rglob("research-lock.json") if p.is_file()), None)
+    # The payload (mods/, lock) sits beside the lock file, which in a
+    # release package is the bundle folder around game/.
     return GameSource(
         game=game,
-        prepare=_sibling(game, Path(PREPARE_BIN_NAME)),
-        lock_file=next((p for p in extract.rglob("research-lock.json") if p.is_file()), None),
+        prepare=_prepare_sibling(game),
+        lock_file=lock_file,
         description=f"unduhan {url}",
+        root=lock_file.parent if lock_file else extract,
+    )
+
+
+def _default_game_url() -> str:
+    """Release-package URL used as the automatic download fallback.
+
+    Points at this repository's latest GitHub release portable package
+    for this OS/arch (it bundles the game binary + prepare payload), so
+    Install can always obtain the binary without the user configuring
+    anything. CXW_X_THYO_GAME_URL still overrides it when set.
+    """
+    release_arch, _deb_arch = machine_arches()
+    os_name = "macos" if sys.platform == "darwin" else "linux"
+    return (
+        "https://github.com/cocoxwho-thedev/ThyoMC-Launcher/releases/latest/download/"
+        f"cxw-x-thyo-launcher-{VERSION}-{os_name}-{release_arch}.zip"
     )
 
 
@@ -731,11 +1395,11 @@ def _cargo_build_source(repo: Path, log) -> GameSource:
         "--locked",
         "--release",
         "-p",
-        "cxw-rust-game",
+        "cxw-x-thyo-game",
         "--bin",
         GAME_BIN_NAME,
         "-p",
-        "cxw-rust-prepare",
+        "cxw-x-thyo-prepare",
         "--bin",
         PREPARE_BIN_NAME,
     ]
@@ -749,6 +1413,8 @@ def _cargo_build_source(repo: Path, log) -> GameSource:
         if line:
             log(line)
             tail.append(line)
+    if proc.stdout is not None:
+        proc.stdout.close()
     if proc.wait() != 0:
         raise RuntimeError(
             "cargo build gagal:\n" + "\n".join(tail[-15:])
@@ -758,9 +1424,10 @@ def _cargo_build_source(repo: Path, log) -> GameSource:
         raise RuntimeError(f"Build selesai tetapi {GAME_BIN_NAME} tidak ditemukan di target/release")
     return GameSource(
         game=game,
-        prepare=_sibling(game, Path(PREPARE_BIN_NAME)),
+        prepare=_prepare_sibling(game),
         lock_file=find_lock_file(repo),
         description="build dari source checkout",
+        root=repo,
     )
 
 
@@ -780,17 +1447,23 @@ def locate_game_source(
         if not game.is_file():
             raise RuntimeError(f"{ENV_GAME_BIN} menunjuk ke file yang tidak ada: {game}")
         env_prepare = os.environ.get(ENV_PREPARE_BIN)
-        prepare = Path(env_prepare).expanduser() if env_prepare else _sibling(game, Path(PREPARE_BIN_NAME))
-        return GameSource(game, prepare, find_lock_file(start), f"{ENV_GAME_BIN}")
+        prepare = Path(env_prepare).expanduser() if env_prepare else _prepare_sibling(game)
+        lock = find_lock_file(start) or find_lock_file(game.parent)
+        root = lock.parent if lock else game.parent
+        return GameSource(game, prepare, lock, f"{ENV_GAME_BIN}", root=root)
 
     for base in (start, *start.parents[:1]):
         for cand in _bundled_candidates(base):
             if cand.is_file():
+                # game/<bin> sits under the bundle root that also holds
+                # research-lock.json and the mods/ payload.
+                root = cand.parent.parent if cand.parent.name in ("game", "bin", "games") else cand.parent
                 return GameSource(
                     cand,
-                    _sibling(cand, Path(PREPARE_BIN_NAME)),
-                    find_lock_file(cand.parent),
+                    _prepare_sibling(cand),
+                    find_lock_file(cand.parent) or find_lock_file(root),
                     f"bundel di {cand.parent}",
+                    root=root,
                 )
 
     repo = find_source_repo(start)
@@ -800,35 +1473,51 @@ def locate_game_source(
             if game.is_file():
                 return GameSource(
                     game,
-                    _sibling(game, Path(PREPARE_BIN_NAME)),
+                    _prepare_sibling(game),
                     find_lock_file(repo),
                     f"build lokal {profile} di checkout",
+                    root=repo,
                 )
 
     errors: list[str] = []
-    url = os.environ.get(ENV_GAME_URL)
-    if allow_download and url:
+    # From a source checkout with cargo available, build locally first
+    # (that is the binary the checkout describes). Otherwise — and as a
+    # fallback when the build fails — download the release package,
+    # which bundles the same binary. Neither step needs the user to
+    # configure a URL; CXW_X_THYO_GAME_URL overrides the download only.
+    cargo_tried = False
+    if allow_build and repo is not None and shutil.which("cargo"):
+        cargo_tried = True
+        try:
+            return _cargo_build_source(repo, log)
+        except Exception as exc:  # fall through to the download
+            errors.append(str(exc))
+
+    url = os.environ.get(ENV_GAME_URL) or _default_game_url()
+    if allow_download and os.environ.get(ENV_OFFLINE) != "1":
         try:
             return _download_source(url, log)
         except Exception as exc:  # keep trying the next source
             errors.append(str(exc))
 
-    if allow_build and repo is not None:
-        try:
-            return _cargo_build_source(repo, log)
-        except Exception as exc:
-            errors.append(str(exc))
+    if allow_build and repo is not None and not cargo_tried:
+        errors.append("cargo tidak ditemukan di PATH (butuh Rust untuk build dari source)")
 
-    release_arch, deb_arch = machine_arches()
+    _release_arch, deb_arch = machine_arches()
     hint = (
-        f"Binary game {GAME_BIN_NAME} ({deb_arch}) tidak ditemukan.\n"
-        "Pasang salah satu:\n"
-        "• pakai paket portable/.deb yang sudah berisi binary game, atau\n"
-        f"• taruh binary di samping launcher (game/{GAME_BIN_NAME}), atau\n"
-        f"• set {ENV_GAME_BIN}=/path/{GAME_BIN_NAME}, atau\n"
-        f"• set {ENV_GAME_URL} ke URL arsip rilis (arch {release_arch}), atau\n"
-        "• jalankan launcher dari source checkout (akan di-build dengan cargo)."
+        f"Binary game {GAME_BIN_NAME} ({deb_arch}) tidak ditemukan di mesin ini.\n"
+        "Install tidak butuh URL apa pun — pilih salah satu:\n"
+        "• pakai paket rilis (.deb / portable .zip) yang sudah berisi binary game, atau\n"
+        "• jalankan launcher ini dari folder repo ThyoMC-Launcher: binary akan "
+        "di-build otomatis dengan cargo dari source di cxw-x-thyo/, atau\n"
+        f"• taruh binary hasil build di samping launcher: game/{GAME_BIN_NAME}"
     )
+    if repo is not None and shutil.which("cargo") is None:
+        hint += (
+            "\n\nSource game ditemukan di cxw-x-thyo/, tetapi Rust/cargo belum "
+            "terinstall. Pasang Rust (https://rustup.rs), lalu tekan Install lagi — "
+            "binary akan di-build otomatis dari source tersebut."
+        )
     if errors:
         hint += "\nPercobaan terakhir:\n" + "\n".join(errors[-3:])
     raise RuntimeError(hint)
@@ -864,14 +1553,41 @@ def install_game(
         shutil.copy2(source.lock_file, layout.game_dir / "research-lock.json")
         log("  research-lock.json")
 
-    # Rebranded entry point next to the binary the workspace builds.
-    linked = layout.game_dir / DISPLAY_GAME_NAME
-    try:
-        if linked.exists() or linked.is_symlink():
-            linked.unlink()
-        linked.symlink_to(GAME_BIN_NAME)
-    except (OSError, NotImplementedError):
-        pass  # the plain binary name still works everywhere
+    # Prepare payload next to the binaries: the prepare tool reads the
+    # parity exporter sources (mods/cxw-x-thyo/...) and uses a shipped
+    # precompiled exporters/ bundle when one is present. Without the
+    # sources it cannot verify/compile the exporters at Play time.
+    root = source.root
+    if root is not None and root.is_dir():
+        def _copy_tree(rel: str, label: str) -> None:
+            src = root / rel
+            if src.is_dir():
+                dst = layout.game_dir / rel
+                if dst.exists():
+                    shutil.rmtree(dst)
+                shutil.copytree(src, dst)
+                count = sum(1 for _ in dst.rglob("*") if _.is_file())
+                log(f"  {label} ({count} file)")
+
+        _copy_tree("mods/cxw-x-thyo", "mods/cxw-x-thyo")
+        _copy_tree("exporters", "exporters (precompiled)")
+        exporter_rs = root / "crates" / "cxw-x-thyo-prepare" / "src" / "exporters.rs"
+        if exporter_rs.is_file():
+            dst = layout.game_dir / "crates" / "cxw-x-thyo-prepare" / "src"
+            dst.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(exporter_rs, dst / "exporters.rs")
+            log("  crates/cxw-x-thyo-prepare/src/exporters.rs")
+
+    # Rebranded entry point next to the binary the workspace builds
+    # (only when the display name differs from the built name).
+    if DISPLAY_GAME_NAME != GAME_BIN_NAME:
+        linked = layout.game_dir / DISPLAY_GAME_NAME
+        try:
+            if linked.exists() or linked.is_symlink():
+                linked.unlink()
+            linked.symlink_to(GAME_BIN_NAME)
+        except (OSError, NotImplementedError):
+            pass  # the plain binary name still works everywhere
 
     progress(0.9)
     state = {
@@ -891,6 +1607,517 @@ def install_game(
     return state
 
 
+# --------------------------------------------------------------------------
+# Runtime downloads: Minecraft 26.3 (Mojang CDN, pinned by the game's
+# research-lock.json) and a managed Eclipse Temurin JDK 25 (Adoptium).
+# Everything lands in the install folder in the official-launcher layout
+# (minecraft/versions/<v>/, minecraft/libraries/, minecraft/assets/',
+# runtime/jdk-25/) so the prepare tool reads it exactly like a copy the
+# official launcher downloaded — no official launcher needed any more.
+# Downloads are checksum-verified and resumable: a file whose hash
+# already matches is never fetched again.
+
+
+def _file_digest(path: Path, algorithm: str = "sha1") -> str:
+    h = hashlib.new(algorithm)
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _sha_ok(path: Path, sha1: str | None) -> bool:
+    return bool(sha1) and path.is_file() and _file_digest(path, "sha1") == sha1
+
+
+def load_lock(layout: Layout | None = None, start: Path | None = None) -> dict:
+    """The game's pins (research-lock.json), with built-in fallbacks.
+
+    Accepts the real nested shape ({"minecraft": {...}}) and a flat
+    {"version": ...} stub. Searches the install's game folder, beside
+    the launcher, and the vendored ``cxw-x-thyo/`` checkout.
+    """
+    dirs: list[Path] = []
+    if start is not None:
+        dirs.append(Path(start))
+    if layout is not None:
+        dirs.append(layout.game_dir)
+    here = launcher_dir()
+    dirs += [here, here.parent / "cxw-x-thyo", here.parent]
+    lock: dict = {}
+    seen: set[Path] = set()
+    for folder in dirs:
+        cand = folder / "research-lock.json"
+        if cand in seen or not cand.is_file():
+            continue
+        seen.add(cand)
+        try:
+            data = json.loads(cand.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            lock = data.get("minecraft") if isinstance(data.get("minecraft"), dict) else data
+            break
+    accepted = set(ACCEPTED_MANIFEST_SHA1)
+    raw_accepted = lock.get("accepted_manifest_sha1")
+    if isinstance(raw_accepted, list):
+        accepted |= {str(x) for x in raw_accepted}
+    manifest_sha1 = str(lock.get("manifest_sha1") or PINNED_MANIFEST_SHA1)
+    accepted.add(manifest_sha1)
+    try:
+        java_major = int(lock.get("java_major") or JAVA_MAJOR)
+    except (TypeError, ValueError):
+        java_major = JAVA_MAJOR
+    return {
+        "version": str(lock.get("version") or MINECRAFT_VERSION),
+        "java_major": java_major,
+        "manifest_sha1": manifest_sha1,
+        "accepted_manifest_sha1": accepted,
+        "client_sha1": str(lock.get("client_sha1") or PINNED_CLIENT_SHA1),
+        "server_sha1": str(lock.get("server_sha1") or PINNED_SERVER_SHA1),
+    }
+
+
+def _fetch_bytes(url: str, timeout: float = 60) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": ELY_USER_AGENT})
+    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - Mojang/Adoptium CDNs
+        return response.read()
+
+
+def _fetch_json(url: str, timeout: float = 60) -> dict:
+    return json.loads(_fetch_bytes(url, timeout=timeout).decode("utf-8"))
+
+
+def _download_file(url, dest: Path, *, sha1=None, sha256=None, on_bytes=_noop,
+                   fetcher=None, timeout: float = 120) -> bool:
+    """Fetch ``url`` to ``dest`` (verified, atomic). False when cached.
+
+    ``fetcher`` (url -> bytes) may be injected by tests; the real path
+    streams so progress can be reported for the big jars/JDK.
+    """
+    dest = Path(dest)
+    if sha1 and _sha_ok(dest, sha1):
+        on_bytes(dest.stat().st_size)
+        return False
+    if sha256 and dest.is_file() and _file_digest(dest, "sha256") == sha256:
+        on_bytes(dest.stat().st_size)
+        return False
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".part")
+    try:
+        if fetcher is not None:
+            data = fetcher(url)
+            tmp.write_bytes(data)
+            on_bytes(len(data))
+        else:
+            request = urllib.request.Request(url, headers={"User-Agent": ELY_USER_AGENT})
+            with urllib.request.urlopen(request, timeout=timeout) as response, open(tmp, "wb") as fh:  # noqa: S310
+                while True:
+                    chunk = response.read(1 << 20)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    on_bytes(len(chunk))
+        if sha1 and _file_digest(tmp, "sha1") != sha1:
+            raise RuntimeError(f"SHA-1 tidak cocok untuk {dest.name} (file rusak/tidak asli)")
+        if sha256 and _file_digest(tmp, "sha256") != sha256:
+            raise RuntimeError(f"SHA-256 tidak cocok untuk {dest.name} (file rusak/tidak asli)")
+        os.replace(tmp, dest)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return True
+
+
+def _download_many(items: list[dict], label: str, on_bytes, fetcher=None) -> None:
+    """Download verified item dicts {url, dest, sha1, sha256, label} in parallel."""
+    if not items:
+        return
+    errors: list[str] = []
+
+    def task(item):
+        return _download_file(
+            item["url"], item["dest"], sha1=item.get("sha1"), sha256=item.get("sha256"),
+            on_bytes=on_bytes, fetcher=fetcher,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = {pool.submit(task, item): item for item in items}
+        for fut in as_completed(futures):
+            item = futures[fut]
+            try:
+                fut.result()
+            except Exception as exc:  # reported together below
+                errors.append(f"{item.get('label', item['dest'])}: {exc}")
+    if errors:
+        raise RuntimeError(
+            f"Unduhan {label} gagal ({len(errors)} file). Periksa koneksi internetmu:\n"
+            + "\n".join(errors[:5])
+        )
+
+
+def _byte_counter(total: float, progress, lo: float, hi: float):
+    """(on_bytes callback, done-box) mapping bytes to progress in [lo, hi]."""
+    done = [0]
+    lock = threading.Lock()
+
+    def on_bytes(n):
+        with lock:
+            done[0] += int(n)
+            if total > 0:
+                progress(lo + (hi - lo) * min(1.0, done[0] / total))
+
+    return on_bytes, done
+
+
+def library_allowed(library: dict) -> bool:
+    """Mojang library rules for this OS/arch (last matching rule decides)."""
+    rules = library.get("rules")
+    if not rules:
+        return True
+    system = sys.platform
+    os_name = "linux" if system.startswith("linux") else "osx" if system == "darwin" else "windows" if system.startswith("win") else system
+    arch = platform.machine().lower()
+    if arch == "amd64":
+        arch = "x86_64"
+    if arch == "arm64":
+        arch = "aarch64"
+    allowed = False
+    for rule in rules:
+        if rule.get("features"):
+            continue  # a feature-gated rule never matches a plain install
+        osr = rule.get("os") or {}
+        if osr.get("name", os_name) != os_name:
+            continue
+        if osr.get("arch") and not re.fullmatch(str(osr["arch"]), arch):
+            continue
+        if osr.get("version") and not re.search(str(osr["version"]), platform.release()):
+            continue
+        allowed = rule.get("action") == "allow"
+    return allowed
+
+
+def _minecraft_paths(layout: Layout, version: str) -> dict:
+    mc = layout.minecraft_dir
+    return {
+        "root": mc,
+        "version_json": mc / "versions" / version / f"{version}.json",
+        "client_jar": mc / "versions" / version / f"{version}.jar",
+        "server_jar": layout.server_jar,
+        "libraries_dir": mc / "libraries",
+        "assets_dir": mc / "assets",
+    }
+
+
+def minecraft_ready(layout: Layout, lock: dict | None = None) -> bool:
+    """True when the pinned 26.3 files are all present and verified."""
+    try:
+        lock = lock or load_lock(layout)
+        paths = _minecraft_paths(layout, lock["version"])
+        manifest_file = paths["version_json"]
+        if not manifest_file.is_file():
+            return False
+        if _file_digest(manifest_file, "sha1") not in lock["accepted_manifest_sha1"]:
+            return False
+        if not _sha_ok(paths["client_jar"], lock["client_sha1"]):
+            return False
+        if not _sha_ok(paths["server_jar"], lock["server_sha1"]):
+            return False
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        index_id = str((manifest.get("assetIndex") or {}).get("id") or "")
+        if not index_id:
+            return False
+        index_file = paths["assets_dir"] / "indexes" / f"{index_id}.json"
+        if not index_file.is_file():
+            return False
+        # Every asset object must be present at the indexed size, so a
+        # half-finished download is completed instead of looking ready.
+        index = json.loads(index_file.read_text(encoding="utf-8"))
+        for entry in (index.get("objects") or {}).values():
+            h = str(entry.get("hash") or "")
+            if len(h) != 40:
+                return False
+            obj = paths["assets_dir"] / "objects" / h[:2] / h
+            if not obj.is_file() or obj.stat().st_size != int(entry.get("size") or -1):
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def ensure_minecraft(layout: Layout, log=_noop, progress=_noop, *, fetcher=None) -> dict:
+    """Download the pinned Minecraft 26.3 files into <home>/minecraft.
+
+    Layout mirrors the official launcher so the prepare tool can read
+    it via --minecraft-dir/--server-jar exactly like a copy downloaded
+    by the official launcher. Idempotent: verified files are reused.
+    """
+    lock = load_lock(layout)
+    version = lock["version"]
+    paths = _minecraft_paths(layout, version)
+    if minecraft_ready(layout, lock):
+        log(f"Minecraft Java Edition {version} sudah lengkap di {paths['root']}.")
+        return {**paths, "version": version, "manifest_sha1": lock["manifest_sha1"]}
+    if os.environ.get(ENV_OFFLINE) == "1":
+        raise RuntimeError(
+            f"Minecraft Java Edition {version} belum terunduh dan mode offline aktif "
+            f"({ENV_OFFLINE}=1). Matikan mode offline / sambungkan internet, lalu coba lagi."
+        )
+    get = fetcher or _fetch_bytes
+    url = os.environ.get(ENV_VERSION_JSON_URL) or (
+        f"{MOJANG_PACKAGES_BASE}/{lock['manifest_sha1']}/{version}.json"
+    )
+    log(f"Mengunduh Minecraft Java Edition {version} dari Mojang (version JSON pinned)…")
+    raw = _download_file(url, paths["version_json"], sha1=None, fetcher=fetcher) if fetcher else None
+    if raw is None:
+        manifest_bytes = _fetch_bytes(url)
+        paths["version_json"].parent.mkdir(parents=True, exist_ok=True)
+        paths["version_json"].write_bytes(manifest_bytes)
+    else:
+        manifest_bytes = paths["version_json"].read_bytes()
+    digest = hashlib.sha1(manifest_bytes).hexdigest()
+    if digest not in lock["accepted_manifest_sha1"]:
+        raise RuntimeError(
+            f"Version JSON {version} yang terunduh tidak dikenal (sha1 {digest}). "
+            "Mojang mungkin menerbitkannya ulang — perbarui ThyoMC Launcher ke versi "
+            "terbaru (Cek Pembaruan), lalu coba Install lagi."
+        )
+    manifest = json.loads(manifest_bytes.decode("utf-8"))
+    downloads = manifest.get("downloads") or {}
+    client = downloads.get("client") or {}
+    server = downloads.get("server") or {}
+    if client.get("sha1") != lock["client_sha1"] or server.get("sha1") != lock["server_sha1"]:
+        raise RuntimeError(
+            "Version JSON tidak cocok dengan pin research-lock.json "
+            f"(client {client.get('sha1')}, server {server.get('sha1')})."
+        )
+    items: list[dict] = [
+        {"url": client["url"], "dest": paths["client_jar"], "sha1": client["sha1"],
+         "size": client.get("size") or 0, "label": "client.jar"},
+        {"url": server["url"], "dest": paths["server_jar"], "sha1": server["sha1"],
+         "size": server.get("size") or 0, "label": "server.jar"},
+    ]
+    for lib in manifest.get("libraries") or []:
+        if not library_allowed(lib):
+            continue
+        art = (lib.get("downloads") or {}).get("artifact")
+        if not art or not art.get("path") or not art.get("url"):
+            continue
+        rel = art["path"].replace("\\", "/")
+        if rel.startswith("/") or ".." in rel.split("/"):
+            continue
+        items.append({"url": art["url"], "dest": paths["libraries_dir"] / rel,
+                      "sha1": art.get("sha1"), "size": art.get("size") or 0,
+                      "label": lib.get("name", rel)})
+    index_info = manifest.get("assetIndex") or {}
+    index_id = str(index_info.get("id") or "")
+    if not index_id or not index_info.get("url"):
+        raise RuntimeError("Version JSON tidak memuat assetIndex.")
+    items.append({"url": index_info["url"],
+                  "dest": paths["assets_dir"] / "indexes" / f"{index_id}.json",
+                  "sha1": index_info.get("sha1"), "size": index_info.get("size") or 0,
+                  "label": f"assets/indexes/{index_id}.json"})
+    total = sum(int(i["size"]) for i in items)
+    on_bytes, _done = _byte_counter(total, progress, 0.02, 0.35)
+    log(f"Mengunduh client/server jar + {len(items) - 3} library + asset index…")
+    _download_many(items, f"Minecraft {version}", on_bytes, fetcher=fetcher)
+
+    index_file = paths["assets_dir"] / "indexes" / f"{index_id}.json"
+    index = json.loads(index_file.read_text(encoding="utf-8"))
+    objects: dict[str, int] = {}
+    for entry in (index.get("objects") or {}).values():
+        h = str(entry.get("hash") or "")
+        if len(h) == 40:
+            objects[h] = int(entry.get("size") or 0)
+    obj_items = [
+        {"url": f"{MOJANG_RESOURCES_BASE}/{h[:2]}/{h}",
+         "dest": paths["assets_dir"] / "objects" / h[:2] / h,
+         "sha1": h, "size": size, "label": f"assets/objects/{h[:2]}/{h}"}
+        for h, size in sorted(objects.items())
+    ]
+    total_obj = sum(i["size"] for i in obj_items)
+    on_bytes, _done = _byte_counter(total_obj, progress, 0.35, 0.98)
+    log(f"Mengunduh {len(obj_items)} asset object Minecraft {version}…")
+    _download_many(obj_items, f"asset Minecraft {version}", on_bytes, fetcher=fetcher)
+    progress(1.0)
+    meta = {
+        "minecraft_version": version,
+        "manifest_sha1": digest,
+        "client_sha1": lock["client_sha1"],
+        "server_sha1": lock["server_sha1"],
+        "asset_index_id": index_id,
+        "asset_objects": len(obj_items),
+        "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    paths["root"].mkdir(parents=True, exist_ok=True)
+    (paths["root"] / "cxw-x-thyo-minecraft.json").write_text(
+        json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    log(f"Minecraft Java Edition {version} lengkap di {paths['root']}.")
+    return {**paths, "version": version, "manifest_sha1": digest}
+
+
+def parse_java_major(text: str) -> int | None:
+    """'openjdk version "25.0.1"' / 'javac 25' / 'java version "1.8"' -> major."""
+    m = re.search(r'(?:version|javac)\s+"?(\d+)(?:\.(\d+))?', text or "")
+    if not m:
+        return None
+    first = int(m.group(1))
+    if first == 1 and m.group(2):
+        return int(m.group(2))
+    return first
+
+
+def java_major_of(java_bin: Path) -> int | None:
+    try:
+        proc = subprocess.run(
+            [str(java_bin), "-version"], capture_output=True, text=True, timeout=30,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return parse_java_major((proc.stdout or "") + (proc.stderr or ""))
+
+
+def java_ready(layout: Layout) -> bool:
+    major = java_major_of(layout.java_bin)
+    return major is not None and major >= JAVA_MAJOR
+
+
+def _adoptium_os_arch() -> tuple[str, str]:
+    system = platform.system().lower()
+    os_name = "mac" if system == "darwin" else "linux" if system == "linux" else ""
+    machine = platform.machine().lower()
+    arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "aarch64", "arm64": "aarch64"}.get(machine, "")
+    if not os_name or not arch:
+        raise RuntimeError(
+            f"Platform {platform.system()} {platform.machine()} tidak didukung unduhan Java otomatis. "
+            f"Pasang JDK {JAVA_MAJOR} manual lalu set {ENV_JAVA_HOME}."
+        )
+    return os_name, arch
+
+
+def _extract_jar_tar(archive: Path, dest: Path) -> Path:
+    """Extract a JDK tar.gz safely; return the JDK home (folder with bin/java)."""
+    dest.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive, "r:gz") as tf:
+        for member in tf.getmembers():
+            parts = Path(member.name).parts
+            if member.name.startswith("/") or ".." in parts:
+                raise RuntimeError(f"Arsip JDK berisi path tidak aman: {member.name}")
+        try:
+            tf.extractall(dest, filter="data")
+        except TypeError:  # Python < 3.12 without the data filter
+            tf.extractall(dest)
+    homes = sorted(
+        (p.parent.parent for p in dest.rglob("bin/java") if p.is_file()),
+        key=lambda h: len(h.parts),
+    )
+    if not homes:
+        raise RuntimeError("Arsip JDK tidak berisi bin/java.")
+    return homes[0]
+
+
+def ensure_java(layout: Layout, log=_noop, progress=_noop, *, fetcher=None, json_fetcher=None) -> Path:
+    """Ensure a managed Eclipse Temurin JDK 25 in <home>/runtime/jdk-25.
+
+    A JDK (with javac), not a JRE: the prepare tool compiles the vanilla
+    exporters on first prepare when no precompiled bundle is shipped.
+    ``CXW_X_THYO_JAVA_HOME`` uses an existing JDK 25 instead.
+    """
+    home = layout.java_dir
+    major = java_major_of(layout.java_bin)
+    if major is not None and major >= JAVA_MAJOR:
+        log(f"Java {major} sudah tersedia di {home}.")
+        return home
+    if os.environ.get(ENV_OFFLINE) == "1":
+        raise RuntimeError(
+            f"Java {JAVA_MAJOR} belum terpasang dan mode offline aktif ({ENV_OFFLINE}=1). "
+            "Sambungkan internet agar JDK bisa diunduh, atau set " + ENV_JAVA_HOME + "."
+        )
+    direct_url = os.environ.get(ENV_JAVA_URL)
+    if direct_url:
+        url = direct_url
+        sha256 = os.environ.get(ENV_JAVA_SHA256) or None
+        name = url.rstrip("/").rsplit("/", 1)[-1]
+        release_name = name
+    else:
+        os_name, arch = _adoptium_os_arch()
+        api = ADOPTIUM_ASSETS_URL.format(major=JAVA_MAJOR, arch=arch, os=os_name)
+        log(f"Mencari JDK {JAVA_MAJOR} terbaru (Adoptium, {os_name}/{arch})…")
+        data = (json_fetcher or _fetch_json)(api)
+        try:
+            release = data[0]
+            package = release["binaries"][0]["package"]
+            url, sha256, name = package["link"], package.get("checksum"), package["name"]
+            release_name = release.get("release_name") or name
+        except (KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError(f"Respons Adoptium tidak dikenal: {exc}") from exc
+    downloads = layout.home / "runtime" / "downloads"
+    archive = downloads / name
+    log(f"Mengunduh {name} ({release_name})…")
+    on_bytes, _done = _byte_counter(0, progress, 0.0, 0.0)
+    if fetcher is not None:
+        _download_file(url, archive, sha256=sha256, fetcher=fetcher)
+        progress(0.7)
+    else:
+        # Streamed download with byte progress via on_bytes into a phase.
+        total_box: list[int] = [0]
+
+        def _stream_progress(n):
+            total_box[0] += int(n)
+            progress(min(0.7, total_box[0] / (200 * 1024 * 1024)))
+
+        _download_file(url, archive, sha256=sha256, on_bytes=_stream_progress)
+    log("Mengekstrak JDK…")
+    extracted = layout.home / "runtime" / "extracted"
+    if extracted.exists():
+        shutil.rmtree(extracted)
+    jdk_home = _extract_jar_tar(archive, extracted)
+    if home.exists():
+        shutil.rmtree(home)
+    shutil.move(str(jdk_home), str(home))
+    shutil.rmtree(extracted, ignore_errors=True)
+    bin_dir = home / "bin"
+    if bin_dir.is_dir():
+        for tool in bin_dir.iterdir():
+            try:
+                tool.chmod(0o755)
+            except OSError:
+                pass
+    major = java_major_of(layout.java_bin)
+    if major is None or major < JAVA_MAJOR:
+        raise RuntimeError(f"JDK terunduh tidak valid (java -version: {major}).")
+    meta = {
+        "release": release_name,
+        "archive": name,
+        "url": url,
+        "sha256": sha256,
+        "java_major": major,
+        "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    (layout.home / "runtime").mkdir(parents=True, exist_ok=True)
+    (layout.home / "runtime" / "java.json").write_text(
+        json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    progress(1.0)
+    log(f"JDK {release_name} (Java {major}) terpasang di {home}.")
+    return home
+
+
+def _scaled(progress, lo: float, hi: float):
+    def _fn(frac):
+        if frac is None:
+            progress(None)
+        else:
+            progress(lo + (hi - lo) * max(0.0, min(1.0, float(frac))))
+
+    return _fn
+
+
 def find_resources(layout: Layout, start: Path | None = None) -> Path | None:
     """Prepared resources folder (the one holding the manifest), if any."""
     env_res = os.environ.get(ENV_RESOURCES)
@@ -901,35 +2128,61 @@ def find_resources(layout: Layout, start: Path | None = None) -> Path | None:
     start = (start or launcher_dir()).resolve()
     for base in (start, *start.parents):
         candidates.append(base / "game" / "resources")
-        local = base / ".local" / "cxw-rust-system"
-        if local.is_dir():
-            candidates.extend(sorted(p for p in local.glob("*") if p.is_dir()))
+        for local_name in ("cxw-x-thyo", "cxw-rust-system"):
+            local = base / ".local" / local_name
+            if local.is_dir():
+                candidates.extend(sorted(p for p in local.glob("*") if p.is_dir()))
     for cand in candidates:
-        if (cand / RESOURCES_MANIFEST).is_file():
+        if (cand / RESOURCES_MANIFEST).is_file() or (cand / LEGACY_RESOURCES_MANIFEST).is_file():
             return cand
     return None
 
 
 PREPARE_HELP = (
     "Resources game belum siap.\n\n"
-    "Game ini menyiapkan asset-nya dari Minecraft Java Edition 26.3 "
-    "milikmu sendiri (paket ini tidak membawa file Mojang).\n"
-    "1) Mainkan Minecraft Java Edition 26.3 sekali dari launcher resmi.\n"
-    "2) Pastikan Java 25 terinstall.\n"
-    "3) Tekan Play lagi — launcher akan menyiapkan resources otomatis."
+    "Tekan Install: launcher akan mengunduh Minecraft Java Edition 26.3 "
+    "dari Mojang dan Java 25 (JDK Temurin) otomatis, lalu menyiapkan "
+    "resources — tidak perlu launcher resmi.\n"
+    "1) Pastikan terhubung ke internet (unduhan sekali ini).\n"
+    "2) Tekan Install, tunggu sampai selesai, lalu tekan Play."
 )
 
 
-def ensure_resources(layout: Layout, log=_noop, progress=_noop, start: Path | None = None) -> Path:
-    """Return prepared resources, running the prepare tool first if needed."""
+def ensure_resources(layout: Layout, log=_noop, progress=_noop, start: Path | None = None,
+                     *, runtime: bool = True, mc_info: dict | None = None,
+                     java_home: Path | None = None) -> Path:
+    """Return prepared resources, running the prepare tool first if needed.
+
+    Missing runtime pieces (Minecraft 26.3 / JDK 25) are downloaded
+    first unless ``runtime`` is off (CXW_X_THYO_SKIP_RUNTIME=1 or an
+    offline/binary-only install); already-downloaded pieces are reused
+    without touching the network.
+    """
     found = find_resources(layout, start)
     if found is not None:
         return found
     prepare = layout.prepare_binary
     if not _is_executable(prepare):
         raise RuntimeError(PREPARE_HELP)
+    lock = load_lock(layout)
+    complete = False
+    prep_base = 0.0
+    if runtime and os.environ.get(ENV_SKIP_RUNTIME) != "1":
+        if mc_info is None:
+            if minecraft_ready(layout, lock):
+                mc_info = {**_minecraft_paths(layout, lock["version"]), "version": lock["version"]}
+            else:
+                mc_info = ensure_minecraft(layout, log=log, progress=_scaled(progress, 0.0, 0.35))
+                prep_base = 0.35
+        if java_home is None:
+            if java_ready(layout):
+                java_home = layout.java_dir
+            else:
+                java_home = ensure_java(layout, log=log, progress=_scaled(progress, 0.35, 0.5))
+                prep_base = max(prep_base, 0.5)
+        complete = minecraft_ready(layout, lock)
     layout.resources.mkdir(parents=True, exist_ok=True)
-    log("Menyiapkan resources game dari Minecraft Java Edition 26.3 milikmu…")
+    log("Menyiapkan resources game dari Minecraft Java Edition 26.3…")
     cmd = [
         str(prepare),
         "--prepare",
@@ -940,6 +2193,18 @@ def ensure_resources(layout: Layout, log=_noop, progress=_noop, start: Path | No
         "--progress",
         "json",
     ]
+    if mc_info is not None:
+        cmd += ["--minecraft-dir", str(mc_info["root"]), "--server-jar", str(mc_info["server_jar"])]
+        complete = complete or minecraft_ready(layout, lock)
+    elif layout.server_jar.is_file():
+        cmd += ["--minecraft-dir", str(layout.minecraft_dir), "--server-jar", str(layout.server_jar)]
+        complete = complete or minecraft_ready(layout, lock)
+    if java_home is not None:
+        cmd += ["--java-home", str(java_home)]
+    elif java_ready(layout):
+        cmd += ["--java-home", str(layout.java_dir)]
+    if complete:
+        cmd.append("--complete")
     proc = subprocess.Popen(
         cmd,
         cwd=layout.game_dir,
@@ -962,17 +2227,60 @@ def ensure_resources(layout: Layout, log=_noop, progress=_noop, start: Path | No
             log(str(payload["message"]))
         elif "fraction" in payload:
             try:
-                progress(float(payload["fraction"]) * 0.95)
+                progress(prep_base + float(payload["fraction"]) * (1.0 - prep_base) * 0.98)
             except (TypeError, ValueError):
                 pass
         elif "error" in payload:
             errors.append(str(payload["error"]))
-    if proc.wait() != 0 or not (layout.resources / RESOURCES_MANIFEST).is_file():
+    if proc.stdout is not None:
+        proc.stdout.close()
+    if proc.wait() != 0 or not (
+        (layout.resources / RESOURCES_MANIFEST).is_file()
+        or (layout.resources / LEGACY_RESOURCES_MANIFEST).is_file()
+    ):
         detail = "\n".join(errors[-3:]) if errors else "prepare tool berhenti tanpa pesan error."
         raise RuntimeError(f"{PREPARE_HELP}\n\nDetail: {detail}")
     progress(1.0)
     log(f"Resources siap: {layout.resources}")
     return layout.resources
+
+
+def install_all(layout: Layout, log=_noop, progress=_noop, *, source: GameSource | None = None,
+                runtime: bool = True) -> dict:
+    """Full Install: game binary + Minecraft 26.3 + JDK 25 + prepared resources.
+
+    With ``runtime=False`` (or CXW_X_THYO_SKIP_RUNTIME=1) this is the
+    binary-only install (used by tests). Returns the merged state dict
+    written to state.json.
+    """
+    want_runtime = runtime and os.environ.get(ENV_SKIP_RUNTIME) != "1"
+    if source is None:
+        source = locate_game_source(log=log)
+    if want_runtime:
+        state = install_game(layout, source, log=log, progress=_scaled(progress, 0.0, 0.12))
+        lock = load_lock(layout)
+        mc_info = ensure_minecraft(layout, log=log, progress=_scaled(progress, 0.12, 0.55))
+        java_home = ensure_java(layout, log=log, progress=_scaled(progress, 0.55, 0.7))
+        if _is_executable(layout.prepare_binary):
+            ensure_resources(
+                layout, log=log, progress=_scaled(progress, 0.7, 1.0),
+                runtime=False, mc_info=mc_info, java_home=java_home,
+            )
+        else:
+            log(f"(prepare tool tidak ikut terpasang — resources disiapkan saat Play)")
+            progress(1.0)
+        resources = find_resources(layout)
+        state = {**state,
+                 "minecraft": {"version": mc_info["version"], "dir": str(mc_info["root"]),
+                               "ready": minecraft_ready(layout, lock)},
+                 "java": {"major": JAVA_MAJOR, "home": str(java_home), "ready": java_ready(layout)},
+                 "resources": str(resources) if resources else None,
+                 "resources_ready": resources is not None}
+        layout.state_file.write_text(
+            json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        return state
+    return install_game(layout, source, log=log, progress=progress)
 
 
 def build_launch_command(layout: Layout, resources: Path, extra_args=(), session_file: Path | None = None) -> list[str]:
@@ -1020,10 +2328,10 @@ def play_game(
         session_file = write_session_handoff(layout, account)
     cmd = build_launch_command(layout, resources, extra_args, session_file=session_file)
     log("Menjalankan: " + " ".join(cmd))
-    proc = subprocess.Popen(cmd, cwd=layout.instance)
+    proc = subprocess.Popen(cmd, cwd=layout.instance, env=game_env())
     progress(1.0)
     if wait:
-        return proc, cmd
+        proc.wait()
     return proc, cmd
 
 
@@ -1064,12 +2372,25 @@ def write_log(layout: Layout, message: str) -> Path | None:
 
 
 def status_text(layout: Layout) -> str:
+    if layout.is_ready():
+        return f"Terinstall • {GAME_TITLE} v{VERSION} • Minecraft {MINECRAFT_VERSION} + Java {JAVA_MAJOR} siap • siap dimainkan"
     if layout.is_installed():
-        return f"Terinstall • {GAME_TITLE} v{VERSION} • siap dimainkan"
-    return "Belum terinstall — tekan Install untuk memasang game"
+        return (
+            f"Terinstall • {GAME_TITLE} v{VERSION} • "
+            "runtime/resources akan dilengkapi otomatis (Minecraft "
+            f"{MINECRAFT_VERSION} + Java {JAVA_MAJOR})"
+        )
+    return (
+        "Belum terinstall — tekan Install untuk memasang game, "
+        f"Minecraft {MINECRAFT_VERSION}, dan Java {JAVA_MAJOR} otomatis"
+    )
 
 
 def status_dict(layout: Layout) -> dict:
+    lock = load_lock(layout)
+    resources = find_resources(layout)
+    mc_ready = minecraft_ready(layout, lock)
+    j_ready = java_ready(layout)
     return {
         "app": LAUNCHER_NAME,
         "brand": APP_NAME,
@@ -1077,10 +2398,18 @@ def status_dict(layout: Layout) -> dict:
         "update_repo": resolve_update_repo(),
         "game": GAME_TITLE,
         "installed": layout.is_installed(),
+        "ready": layout.is_installed() and mc_ready and j_ready and resources is not None,
         "button": "Play" if layout.is_installed() else "Install",
         "home": str(layout.home),
         "binary": str(layout.game_binary) if layout.game_binary.is_file() else None,
-        "resources": str(r) if (r := find_resources(layout)) else None,
+        "resources": str(resources) if resources else None,
+        "resources_ready": resources is not None,
+        "minecraft_version": lock["version"],
+        "minecraft_dir": str(layout.minecraft_dir),
+        "minecraft_ready": mc_ready,
+        "java_major": JAVA_MAJOR,
+        "java_home": str(layout.java_dir),
+        "java_ready": j_ready,
         "elyby_logged_in": load_session() is not None,
         "elyby_username": (load_session() or {}).get("username"),
     }
@@ -1272,11 +2601,15 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         png = avatar_png_cache.get(account_uuid) if account_uuid else None
         if png:
             try:
-                from PIL import Image, ImageTk
+                from PIL import Image
 
                 skin = Image.open(io.BytesIO(png)).convert("RGBA")
                 face = skin.crop((8, 8, 16, 16)).resize((size, size), Image.NEAREST)
-                photo = ImageTk.PhotoImage(face)
+                buf = io.BytesIO()
+                face.save(buf, "PNG")
+                # tk.PhotoImage(data=...) needs no PIL.ImageTk (split
+                # into its own package on Debian/Ubuntu).
+                photo = tk.PhotoImage(data=buf.getvalue())
                 canvas._photo = photo
                 canvas.create_image(size // 2, size // 2, image=photo, anchor="center")
                 return
@@ -1343,7 +2676,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         widget.bind("<Button-1>", lambda _e: show_page("login"))
         widget.configure(cursor="hand2")
 
-    logo_canvas = tk.Canvas(sidebar, bg=SIDEBAR_BG, highlightthickness=0, height=158)
+    logo_canvas = tk.Canvas(sidebar, bg=SIDEBAR_BG, highlightthickness=0, height=118)
     logo_canvas.grid(row=1, column=0, padx=24, pady=(10, 2), sticky="ew")
 
     def draw_logo():
@@ -1358,16 +2691,18 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             )
             return
         try:
-            from PIL import Image, ImageDraw, ImageTk
+            from PIL import Image, ImageDraw
 
             img = Image.open(path).convert("RGBA")
-            img.thumbnail((148, 148))
+            img.thumbnail((108, 108))
             mask = Image.new("L", img.size, 0)
             ImageDraw.Draw(mask).rounded_rectangle(
                 [0, 0, img.size[0] - 1, img.size[1] - 1], radius=22, fill=255
             )
             img.putalpha(mask)
-            photo = ImageTk.PhotoImage(img)
+            buf = io.BytesIO()
+            img.save(buf, "PNG")
+            photo = tk.PhotoImage(data=buf.getvalue())
             logo_canvas._logo = photo
             logo_canvas.create_image(w // 2, h // 2, image=photo, anchor="center")
             return
@@ -1413,53 +2748,109 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         side_btns[key] = btn
         return btn
 
+    # The sidebar holds exactly two destinations; everything else lives
+    # in the sub-navbars inside those pages (Play/Skins under the game
+    # page, Umum/Cek Pembaruan/Akun Ely.by under Pengaturan). The only
+    # other sidebar element is the profile card at the very top.
     game_btn = _sidebar_button(6, "game", f"▸  {GAME_TITLE}", "game")
     settings_btn = _sidebar_button(7, "settings", "⚙  Pengaturan", "settings")
-    update_btn = _sidebar_button(8, "update", "↻  Cek Update", "update")
-    login_btn = _sidebar_button(9, "login", "Akun Ely.by", "login")
+    sidebar.rowconfigure(8, weight=1)
 
-    sidebar_bottom = tk.Frame(sidebar, bg=SIDEBAR_BG)
-    sidebar_bottom.grid(row=10, column=0, padx=26, pady=(0, 22), sticky="sw")
-    tk.Label(
-        sidebar_bottom, text=APP_NAME, bg=SIDEBAR_BG, fg=NAVY,
-        font=(FONT, 16, "bold"), anchor="w",
-    ).pack(anchor="w")
-    tk.Label(
-        sidebar_bottom, text=f"{GAME_TITLE} v{VERSION}\nby CoCo X Who?", bg=SIDEBAR_BG,
-        fg="#5b7d99", font=(FONT, 11), anchor="w", justify="left",
-    ).pack(anchor="w", pady=(2, 0))
-    login_side_label = tk.Label(
-        sidebar_bottom, text="Ely.by: belum login", bg=SIDEBAR_BG,
-        fg="#3d7cae", font=(FONT, 11, "bold"), anchor="w",
-    )
-    login_side_label.pack(anchor="w", pady=(6, 0))
-    sidebar.rowconfigure(10, weight=1)
-
-    # ---- main pages (game / settings / update share one cell) ----------
+    # ---- main pages: two sidebar destinations, each with a sub-navbar --
+    # Game page sub-navbar: Play (default) / Skins. Settings sub-navbar:
+    # Umum (the default settings) / Cek Pembaruan / Akun Ely.by. The
+    # content frames below keep their historical variable names
+    # (game_page = Play content, settings_page = Umum content) so the
+    # widgets built into them further down stay untouched.
     main = tk.Frame(root, bg="#ffffff")
     main.grid(row=0, column=1, sticky="nsew")
     main.columnconfigure(0, weight=1)
     main.rowconfigure(0, weight=1)
 
-    game_page = tk.Frame(main, bg="#ffffff")
-    settings_page = tk.Frame(main, bg="#ffffff")
-    update_page = tk.Frame(main, bg="#ffffff")
-    login_page = tk.Frame(main, bg="#ffffff")
-    for page in (game_page, settings_page, update_page, login_page):
+    game_top = tk.Frame(main, bg="#ffffff")
+    settings_top = tk.Frame(main, bg="#ffffff")
+    for page in (game_top, settings_top):
         page.grid(row=0, column=0, sticky="nsew")
         page.columnconfigure(0, weight=1)
-    pages = {
-        "game": game_page,
-        "settings": settings_page,
-        "update": update_page,
-        "login": login_page,
-    }
+        page.rowconfigure(1, weight=1)
+
+    game_subnav = tk.Frame(game_top, bg="#ffffff")
+    game_subnav.grid(row=0, column=0, padx=26, pady=(16, 4), sticky="ew")
+    game_body = tk.Frame(game_top, bg="#ffffff")
+    game_body.grid(row=1, column=0, sticky="nsew")
+    game_body.columnconfigure(0, weight=1)
+    game_body.rowconfigure(0, weight=1)
+    game_page = tk.Frame(game_body, bg="#ffffff")
+    skins_page = tk.Frame(game_body, bg="#ffffff")
+    for page in (game_page, skins_page):
+        page.grid(row=0, column=0, sticky="nsew")
+        page.columnconfigure(0, weight=1)
+
+    settings_subnav = tk.Frame(settings_top, bg="#ffffff")
+    settings_subnav.grid(row=0, column=0, padx=26, pady=(16, 4), sticky="ew")
+    settings_body = tk.Frame(settings_top, bg="#ffffff")
+    settings_body.grid(row=1, column=0, sticky="nsew")
+    settings_body.columnconfigure(0, weight=1)
+    settings_body.rowconfigure(0, weight=1)
+    settings_page = tk.Frame(settings_body, bg="#ffffff")
+    update_page = tk.Frame(settings_body, bg="#ffffff")
+    login_page = tk.Frame(settings_body, bg="#ffffff")
+    for page in (settings_page, update_page, login_page):
+        page.grid(row=0, column=0, sticky="nsew")
+        page.columnconfigure(0, weight=1)
+
+    game_tabs: dict[str, RoundedButton] = {}
+    settings_tabs: dict[str, RoundedButton] = {}
+
+    def _subnav_button(parent, tabs, key, text, command):
+        btn = RoundedButton(parent, text, command=command, kind="sidebar", align="center")
+        btn.pack(side="left", padx=(0, 8))
+        btn.configure(width=150, height=36)
+        tabs[key] = btn
+        return btn
+
+    def show_game_tab(name):
+        page = skins_page if name == "skins" else game_page
+        page.tkraise()
+        for key, btn in game_tabs.items():
+            btn.set_active(key == name)
+
+    def show_settings_tab(name):
+        page = {"update": update_page, "login": login_page}.get(name, settings_page)
+        page.tkraise()
+        for key, btn in settings_tabs.items():
+            btn.set_active(key == name)
+
+    _subnav_button(game_subnav, game_tabs, "play", "▶  Play",
+                   lambda: show_game_tab("play"))
+    _subnav_button(game_subnav, game_tabs, "skins", "Skins",
+                   lambda: show_game_tab("skins"))
+    _subnav_button(settings_subnav, settings_tabs, "general", "Umum",
+                   lambda: show_settings_tab("general"))
+    _subnav_button(settings_subnav, settings_tabs, "update", "↻  Cek Pembaruan",
+                   lambda: show_settings_tab("update"))
+    _subnav_button(settings_subnav, settings_tabs, "login", "Akun Ely.by",
+                   lambda: show_settings_tab("login"))
 
     def show_page(name):
-        page = pages.get(name, game_page)
+        # "update"/"login"/"skins"/"play" are sub-pages (also accepted
+        # for backwards compatibility with older start-page settings).
+        if name in ("play", "skins"):
+            show_game_tab(name)
+            name = "game"
+        elif name in ("update", "login"):
+            show_settings_tab(name)
+            name = "settings"
+        elif name == "general":
+            show_settings_tab("general")
+            name = "settings"
+        page = settings_top if name == "settings" else game_top
         page.tkraise()
         for key, btn in side_btns.items():
             btn.set_active(key == name)
+
+    show_game_tab("play")
+    show_settings_tab("general")
 
     banner = tk.Canvas(game_page, bg="#ffffff", highlightthickness=0, height=300)
     banner.grid(row=0, column=0, padx=26, pady=(22, 12), sticky="nsew")
@@ -1483,7 +2874,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             )
             return
         try:
-            from PIL import Image, ImageDraw, ImageTk
+            from PIL import Image, ImageDraw
 
             # The banner source is 1920x1080 (16:9) and the canvas keeps
             # that ratio (see on_banner_resize), so show it full-frame.
@@ -1492,7 +2883,9 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             mask = Image.new("L", (w, h), 0)
             ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=22, fill=255)
             img.putalpha(mask)
-            photo = ImageTk.PhotoImage(img)
+            buf = io.BytesIO()
+            img.save(buf, "PNG")
+            photo = tk.PhotoImage(data=buf.getvalue())
             banner._photo = photo
             banner.create_image(0, 0, image=photo, anchor="nw")
             badge_path = find_asset("logo.png")
@@ -1504,7 +2897,9 @@ def run_gui(layout: Layout, extra_args=()) -> int:
                     [0, 0, badge.size[0] - 1, badge.size[1] - 1], radius=12, fill=255
                 )
                 badge.putalpha(bmask)
-                bphoto = ImageTk.PhotoImage(badge)
+                bbuf = io.BytesIO()
+                badge.save(bbuf, "PNG")
+                bphoto = tk.PhotoImage(data=bbuf.getvalue())
                 banner._badge = bphoto
                 banner.create_image(16, 16, image=bphoto, anchor="nw")
             return
@@ -1608,12 +3003,11 @@ def run_gui(layout: Layout, extra_args=()) -> int:
 
     def _install_async():
         set_busy(True, "Menginstall…")
-        status_label.config(text="Sedang menginstall game…")
+        status_label.config(text="Sedang menginstall game, Minecraft 26.3, dan Java 25…")
 
         def work():
             try:
-                source = locate_game_source(log=log)
-                install_game(layout, source, log=log, progress=progress)
+                install_all(layout, log=log, progress=progress)
                 events.append(("done", lambda: log_append("Siap — sekarang tekan Play.")))
             except Exception as exc:
                 events.append(("error", f"Install gagal.\n\n{exc}"))
@@ -2039,12 +3433,322 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             out_btn.pack(side="right", padx=(0, 6))
             out_btn.configure(width=78, height=34)
 
+    # ---- Skins page (in the game page's sub-navbar) ------------------------
+    # Shows the active Ely.by account's full skin as a 3D-style preview.
+    # Changing the skin itself must happen on the Ely.by website; a
+    # custom cape can be installed locally from a PNG (the game uses it
+    # when the Ely.by profile has no cape of its own).
+    tk.Label(
+        skins_page, text="Skins", bg="#ffffff", fg=NAVY,
+        font=(FONT, 28, "bold"), anchor="w",
+    ).grid(row=0, column=0, padx=28, pady=(18, 2), sticky="ew")
+    skins_status_label = tk.Label(
+        skins_page, text="Login Ely.by dulu di Pengaturan → Akun Ely.by.",
+        bg="#ffffff", fg="#5b7d99", font=(FONT, 12), anchor="w", wraplength=820,
+    )
+    skins_status_label.grid(row=1, column=0, padx=28, pady=(0, 6), sticky="ew")
+
+    skins_canvas = tk.Canvas(skins_page, bg="#ffffff", highlightthickness=0, height=400)
+    skins_canvas.grid(row=2, column=0, padx=28, sticky="ew")
+    skins_page.rowconfigure(2, weight=1)
+
+    skins_view_row = tk.Frame(skins_page, bg="#ffffff")
+    skins_view_row.grid(row=3, column=0, padx=28, pady=(4, 8), sticky="ew")
+
+    skins_hint_label = tk.Label(
+        skins_page,
+        text="Model 3D: drag kiri = putar, drag kanan = geser, scroll = zoom, klik dua kali = reset tampilan.",
+        bg="#ffffff", fg="#7fa3c0", font=(FONT, 10), anchor="w", wraplength=820,
+    )
+    skins_hint_label.grid(row=4, column=0, padx=28, pady=(0, 4), sticky="ew")
+
+    skins_cape_label = tk.Label(
+        skins_page, text="", bg="#ffffff", fg="#3d7cae",
+        font=(FONT, 11), anchor="w", wraplength=820,
+    )
+    skins_cape_label.grid(row=5, column=0, padx=28, pady=(0, 6), sticky="ew")
+
+    skins_btn_row = tk.Frame(skins_page, bg="#ffffff")
+    skins_btn_row.grid(row=6, column=0, padx=28, pady=(0, 10), sticky="ew")
+    for col in range(3):
+        skins_btn_row.columnconfigure(col, weight=1)
+
+    skins_state = {"view": "front", "uuid": None, "skin": None, "cape_web": None,
+                   "fetching": None,
+                   "yaw": -0.42, "pitch": 0.10, "pan": [0.0, 0.0], "zoom": 1.0,
+                   "anim_on": False, "anim": "diam", "anim_t": 0.0, "anim_after": None}
+    SKINS_DEFAULT_VIEW = (-0.42, 0.10, (0.0, 0.0), 1.0)
+
+    def _custom_cape_bytes():
+        return load_custom_cape_png()
+
+    def draw_skins_preview():
+        skins_canvas.delete("all")
+        w = max(skins_canvas.winfo_width(), 10)
+        h = max(skins_canvas.winfo_height(), 10)
+        account = load_session()
+        if account is None and skins_state["skin"] is None:
+            skins_canvas.create_text(
+                w // 2, h // 2,
+                text="Belum ada akun Ely.by — login dulu untuk melihat skin-mu.",
+                fill="#5b7d99", font=(FONT, 13), anchor="center",
+            )
+            return
+        effective_cape = skins_state["cape_web"] or _custom_cape_bytes()
+        img = None
+        if skins_state["skin"]:
+            pose = (_animation_pose(skins_state["anim"], skins_state["anim_t"])
+                    if skins_state["anim_on"] else None)
+            try:
+                img = render_skin_3d(
+                    skins_state["skin"], effective_cape,
+                    yaw=skins_state["yaw"], pitch=skins_state["pitch"],
+                    pan=tuple(skins_state["pan"]), zoom=skins_state["zoom"],
+                    pose=pose, width=w, height=h)
+            except Exception:
+                img = None
+            if img is None:  # flat fallback if anything in 3D failed
+                img = render_skin_preview(
+                    skins_state["skin"], effective_cape, back=skins_state["view"] == "back")
+        if img is None:
+            try:
+                import PIL  # noqa: F401
+            except Exception:
+                text = "Preview 3D butuh Pillow (python3-pil) — skin Ely.by-mu tetap tampil di game."
+            else:
+                text = "Skin belum terambil dari Ely.by — cek koneksi, lalu buka tab Skins lagi."
+            skins_canvas.create_text(
+                w // 2, h // 2, text=text,
+                fill="#5b7d99", font=(FONT, 13), anchor="center",
+            )
+            return
+        try:
+            buf = io.BytesIO()
+            img.save(buf, "PNG")
+            # No PIL.ImageTk needed (separate package on Debian/Ubuntu).
+            photo = tk.PhotoImage(data=buf.getvalue())
+            skins_canvas._skin_photo = photo
+            skins_canvas.create_image(w // 2, h // 2, image=photo, anchor="center")
+        except Exception:
+            skins_canvas.create_text(
+                w // 2, h // 2, text="Preview 3D tidak bisa digambar di layar ini.",
+                fill="#5b7d99", font=(FONT, 13), anchor="center",
+            )
+
+    def _refresh_skins_cape_label():
+        custom = load_settings().get("cape_name") or ""
+        if skins_state["cape_web"]:
+            text = "Cape: dari Ely.by (website). Custom cape lokal hanya dipakai bila profil Ely.by tidak punya cape."
+        elif custom:
+            text = f"Cape custom lokal: {custom} — dipakai di game bila profil Ely.by tidak punya cape."
+        elif _custom_cape_bytes():
+            text = "Cape custom lokal terpasang — dipakai di game bila profil Ely.by tidak punya cape."
+        else:
+            text = "Belum ada cape. Pasang custom cape dari file PNG, atau atur cape di website Ely.by."
+        skins_cape_label.config(text=text)
+        cape_remove_btn.set_enabled(bool(_custom_cape_bytes()))
+
+    def refresh_skins():
+        account = load_session()
+        if account is None:
+            skins_state.update({"uuid": None, "skin": None, "cape_web": None})
+            skins_status_label.config(
+                text="Login Ely.by dulu di Pengaturan → Akun Ely.by untuk melihat skin 3D-mu. "
+                     "Custom cape tetap bisa dipasang untuk main offline.")
+            _refresh_skins_cape_label()
+            draw_skins_preview()
+            return
+        uuid = str(account["uuid"])
+        skins_status_label.config(
+            text=f"Skin {account.get('username', '?')} (Ely.by) — ganti skin harus dari website Ely.by.")
+        _refresh_skins_cape_label()
+        if skins_state["uuid"] == uuid and skins_state["skin"]:
+            draw_skins_preview()
+            return
+        if skins_state["fetching"] == uuid:
+            return
+        skins_state["fetching"] = uuid
+
+        def _fetch_skin(u=uuid):
+            events.append(("skin", (u, fetch_ely_profile_textures(u))))
+
+        threading.Thread(target=_fetch_skin, daemon=True).start()
+        draw_skins_preview()
+
+    def _set_skins_view(view):
+        skins_state["view"] = view
+        if view == "back":
+            skins_state["yaw"], skins_state["pitch"] = 3.14159, 0.08
+        else:
+            skins_state["yaw"], skins_state["pitch"] = 0.0, 0.08
+        view_front_btn.set_active(view == "front")
+        view_back_btn.set_active(view == "back")
+        draw_skins_preview()
+
+    def _reset_skins_view():
+        yaw, pitch, pan, zoom = SKINS_DEFAULT_VIEW
+        skins_state["yaw"], skins_state["pitch"] = yaw, pitch
+        skins_state["pan"] = [pan[0], pan[1]]
+        skins_state["zoom"] = zoom
+        skins_state["view"] = "front"
+        view_front_btn.set_active(False)
+        view_back_btn.set_active(False)
+        draw_skins_preview()
+
+    def _anim_tick():
+        if not skins_state["anim_on"]:
+            skins_state["anim_after"] = None
+            return
+        skins_state["anim_t"] = (skins_state["anim_t"] + 0.05) % 3600
+        draw_skins_preview()
+        skins_state["anim_after"] = skins_page.after(50, _anim_tick)
+
+    def _set_anim_on(on):
+        skins_state["anim_on"] = on
+        anim_toggle_btn.set_text("⏸ Gerakan: Aktif" if on else "▶ Gerakan")
+        anim_toggle_btn.set_active(on)
+        if on and skins_state["anim_after"] is None:
+            skins_state["anim_after"] = skins_page.after(50, _anim_tick)
+        elif not on and skins_state["anim_after"] is not None:
+            try:
+                skins_page.after_cancel(skins_state["anim_after"])
+            except Exception:
+                pass
+            skins_state["anim_after"] = None
+        draw_skins_preview()
+
+    view_front_btn = RoundedButton(
+        skins_view_row, "Depan", command=lambda: _set_skins_view("front"),
+        kind="sidebar", align="center")
+    view_front_btn.pack(side="left", padx=(0, 8))
+    view_front_btn.configure(width=100, height=34)
+    view_back_btn = RoundedButton(
+        skins_view_row, "Belakang", command=lambda: _set_skins_view("back"),
+        kind="sidebar", align="center")
+    view_back_btn.pack(side="left", padx=(0, 8))
+    view_back_btn.configure(width=110, height=34)
+
+    anim_var = tk.StringVar(value=SKIN_ANIMATIONS["diam"])
+    anim_labels = {label: key for key, label in SKIN_ANIMATIONS.items()}
+
+    def _on_anim_picked(*_args):
+        skins_state["anim"] = anim_labels.get(anim_var.get(), "diam")
+        if skins_state["anim_on"]:
+            draw_skins_preview()
+
+    anim_menu = tk.OptionMenu(
+        skins_view_row, anim_var, *SKIN_ANIMATIONS.values(), command=_on_anim_picked)
+    anim_menu.configure(font=(FONT, 11), width=16)
+    anim_menu.pack(side="left", padx=(0, 8))
+    anim_toggle_btn = RoundedButton(
+        skins_view_row, "▶ Gerakan",
+        command=lambda: _set_anim_on(not skins_state["anim_on"]),
+        kind="sidebar", align="center")
+    anim_toggle_btn.pack(side="left")
+    anim_toggle_btn.configure(width=150, height=34)
+
+    # Mouse orbit controls on the 3D canvas: left-drag rotates,
+    # right/middle-drag pans, wheel zooms, double-click resets.
+    skins_drag = {"mode": None, "x": 0, "y": 0}
+
+    def _skins_press(event):
+        skins_drag["mode"] = "pan" if event.num in (2, 3) else "rot"
+        skins_drag["x"], skins_drag["y"] = event.x, event.y
+
+    def _skins_motion(event):
+        dx, dy = event.x - skins_drag["x"], event.y - skins_drag["y"]
+        skins_drag["x"], skins_drag["y"] = event.x, event.y
+        if skins_drag["mode"] == "pan":
+            skins_state["pan"][0] += dx
+            skins_state["pan"][1] += dy
+        elif skins_drag["mode"] == "rot":
+            skins_state["yaw"] += dx * 0.01
+            skins_state["pitch"] = max(-1.45, min(1.45, skins_state["pitch"] + dy * 0.01))
+            view_front_btn.set_active(False)
+            view_back_btn.set_active(False)
+        else:
+            return
+        draw_skins_preview()
+
+    def _skins_wheel(event):
+        step = 0.1 if event.num == 4 or getattr(event, "delta", 0) > 0 else -0.1
+        skins_state["zoom"] = max(0.5, min(2.5, skins_state["zoom"] + step))
+        draw_skins_preview()
+
+    skins_canvas.bind("<ButtonPress-1>", _skins_press)
+    skins_canvas.bind("<B1-Motion>", _skins_motion)
+    skins_canvas.bind("<ButtonPress-3>", _skins_press)
+    skins_canvas.bind("<B3-Motion>", _skins_motion)
+    skins_canvas.bind("<ButtonPress-2>", _skins_press)
+    skins_canvas.bind("<B2-Motion>", _skins_motion)
+    skins_canvas.bind("<Double-Button-1>", lambda _e: _reset_skins_view())
+    skins_canvas.bind("<MouseWheel>", _skins_wheel)
+    skins_canvas.bind("<Button-4>", _skins_wheel)
+    skins_canvas.bind("<Button-5>", _skins_wheel)
+
+    def _open_ely_web():
+        import webbrowser
+
+        webbrowser.open("https://ely.by")
+
+    def _pick_custom_cape():
+        picked = filedialog.askopenfilename(
+            parent=root, title="Pilih file custom cape (PNG)",
+            filetypes=[("Gambar cape", "*.png *.jpg *.jpeg"), ("Semua file", "*.*")],
+        )
+        if not picked:
+            return
+        src = Path(picked)
+        try:
+            from PIL import Image
+
+            img = Image.open(src)
+            img.verify()
+            img = Image.open(src).convert("RGBA")
+        except Exception as exc:
+            messagebox.showerror(
+                APP_NAME, f"File itu bukan gambar yang valid:\n{src}\n\n{exc}", parent=root)
+            return
+        dest = custom_cape_path()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        img.save(dest, "PNG")
+        save_settings({"cape_file": str(dest), "cape_name": src.name})
+        _refresh_skins_cape_label()
+        draw_skins_preview()
+        log_append(f"Custom cape terpasang dari {src.name} (tersimpan di {dest}).")
+
+    def _remove_custom_cape():
+        try:
+            custom_cape_path().unlink(missing_ok=True)
+        except OSError:
+            pass
+        save_settings({"cape_file": "", "cape_name": ""})
+        _refresh_skins_cape_label()
+        draw_skins_preview()
+        log_append("Custom cape lokal dihapus.")
+
+    skins_web_btn = RoundedButton(
+        skins_btn_row, "Buka Ely.by — ganti skin di web",
+        command=_open_ely_web, kind="secondary")
+    skins_web_btn.grid(row=0, column=0, padx=(0, 10), sticky="ew")
+    skins_web_btn.configure(height=44)
+    cape_pick_btn = RoundedButton(
+        skins_btn_row, "Pasang Custom Cape…",
+        command=_pick_custom_cape, kind="primary")
+    cape_pick_btn.grid(row=0, column=1, padx=(0, 10), sticky="ew")
+    cape_pick_btn.configure(height=44)
+    cape_remove_btn = RoundedButton(
+        skins_btn_row, "Hapus Custom Cape",
+        command=_remove_custom_cape, kind="secondary")
+    cape_remove_btn.grid(row=0, column=2, sticky="ew")
+    cape_remove_btn.configure(height=44)
+    skins_canvas.bind("<Configure>", lambda _e: draw_skins_preview())
+
     def refresh_login_labels():
         account = load_session()
         refresh_accounts_list()
         if account:
             login_status.config(text=f"Masuk sebagai {account['username']} (Ely.by • CxW X Thyo)")
-            login_side_label.config(text=f"Ely.by: {account['username']}")
             profile_name_label.config(text=str(account["username"]))
             profile_status_label.config(text="Ely.by • CxW X Thyo")
             logout_btn.set_enabled(True)
@@ -2062,7 +3766,6 @@ def run_gui(layout: Layout, extra_args=()) -> int:
                     threading.Thread(target=_fetch_avatar, daemon=True).start()
         else:
             login_status.config(text="Belum login Ely.by")
-            login_side_label.config(text="Ely.by: belum login")
             profile_name_label.config(text="Belum login")
             profile_status_label.config(text="Klik untuk login Ely.by")
             logout_btn.set_enabled(False)
@@ -2072,6 +3775,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             if avatar_state["uuid"] is not None:
                 avatar_state["uuid"] = None
                 draw_avatar(profile_avatar, "", None, 44)
+        refresh_skins()
 
     def ask_login_first():
         """Modal choice shown by Play when there is no Ely.by session."""
@@ -2184,6 +3888,24 @@ def run_gui(layout: Layout, extra_args=()) -> int:
                 refresh_login_labels()
                 log_append(payload)
                 messagebox.showerror(APP_NAME, payload, parent=root)
+            elif kind == "skin":
+                skin_uuid, textures = payload
+                skins_state["fetching"] = None
+                active_now = load_session()
+                if active_now and str(active_now.get("uuid")) == skin_uuid:
+                    skins_state["uuid"] = skin_uuid
+                    skins_state["skin"] = textures.get("skin")
+                    skins_state["cape_web"] = textures.get("cape")
+                    if textures.get("skin"):
+                        avatar_png_cache[skin_uuid] = textures["skin"]
+                        draw_avatar(profile_avatar, str(active_now.get("username", "")),
+                                    skin_uuid, 44)
+                    else:
+                        skins_status_label.config(
+                            text="Skin tidak terambil dari Ely.by — periksa koneksi internet, "
+                                 "lalu buka tab Skins lagi.")
+                    _refresh_skins_cape_label()
+                    draw_skins_preview()
             elif kind == "avatar":
                 avatar_uuid, skin_png = payload
                 avatar_png_cache[avatar_uuid] = skin_png
@@ -2239,8 +3961,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
 
 def _headless_install(layout: Layout) -> int:
     try:
-        source = locate_game_source(log=print)
-        install_game(layout, source, log=print, progress=lambda f: None)
+        install_all(layout, log=print, progress=lambda f: None)
     except Exception as exc:
         print(f"Install gagal:\n{exc}", file=sys.stderr)
         return 1

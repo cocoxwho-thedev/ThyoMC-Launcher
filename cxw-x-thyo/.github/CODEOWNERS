@@ -1,0 +1,25 @@
+# Changes to these files wait for a council member's review (council poll P35, 2026-11-10) once branch protection requires code owners' reviews
+# (tools/ci/protect_pipeline.sh, docs/security.md). They are what builds, signs and ships releases, the code that
+# checks downloads before installing them (backend.rs downloads, installs and updates the launcher itself; links.json
+# says where from; the Cargo.toml files pick the crates that do it), and this file. Everything else merges as soon as
+# `verify` passes. Also listed: the code that fetches and verifies SDKs, the launcher's self-update installer, the
+# download-URL resolution and the build configuration (`.cargo/`, `xtask/`, which packs the release archives).
+/.github/                                @cxw-x-thyo-rust/council
+/tools/ci/                               @cxw-x-thyo-rust/council
+# Test-inventory rows (plain text lists of #[ignore]d Rust tests, not CI scripts) only need CxW X Thyo Team review.
+/tools/ci/ignored-tests/                 @cocoxwho-thedev/CxW X Thyo-team
+/tools/release_train.py                  @cxw-x-thyo-rust/council
+/crates/cxw-x-thyo-release-sign/            @cxw-x-thyo-rust/council
+/crates/cxw-x-thyo-server/src/update.rs     @cxw-x-thyo-rust/council
+/crates/cxw-x-thyo-server/Cargo.toml        @cxw-x-thyo-rust/council
+/launcher/src/dist.rs                    @cxw-x-thyo-rust/council
+/launcher/src/backend.rs                 @cxw-x-thyo-rust/council
+/launcher/links.json                     @cxw-x-thyo-rust/council
+/launcher/src/backend/release_selection.rs @cxw-x-thyo-rust/council
+/launcher/src/update_handoff.rs          @cxw-x-thyo-rust/council
+/launcher/src/native_mods/sdk_cache.rs   @cxw-x-thyo-rust/council
+/crates/cargo-cxw-x-thyo-mod/src/sdk_fetch.rs @cxw-x-thyo-rust/council
+/xtask/                                  @cxw-x-thyo-rust/council
+/.cargo/                                 @cxw-x-thyo-rust/council
+/launcher/Cargo.toml                     @cxw-x-thyo-rust/council
+/packaging/                              @cxw-x-thyo-rust/council
