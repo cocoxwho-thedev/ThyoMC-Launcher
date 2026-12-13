@@ -68,7 +68,13 @@ jobs:
       - name: Install Pillow (full .icns icon sizes from logo.png)
         if: matrix.os == 'macos'
         shell: bash
-        run: python3 -m pip install --quiet pillow
+        # Homebrew Python is externally managed (PEP 668): plain
+        # `pip install` fails there (runs 49094087860, both macOS legs).
+        # Pillow is optional anyway — the .icns builder falls back to a
+        # single-size icon — so never fail the job over it.
+        run: |
+          python3 -m pip install --quiet --break-system-packages pillow \
+            || echo "::warning::Pillow unavailable; .icns will use the single-size fallback"
       - name: Build packages with the game bundled
         shell: bash
         run: |
