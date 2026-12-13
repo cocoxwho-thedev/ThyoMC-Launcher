@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ThyoMC Launcher
+GenericName=CxW X Thyo game launcher
+Comment=Install dan mainkan Minecraft: Rust Edition (CxW X Thyo) v1.0.0
+Exec=cxw-x-thyo-launcher
+Icon=cxw-x-thyo
+Terminal=false
+Categories=Game;
+StartupWMClass=cxw-x-thyo-launcher
