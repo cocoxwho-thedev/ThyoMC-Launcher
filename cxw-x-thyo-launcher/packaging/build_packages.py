@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Build the Linux packages for ThyoMC Launcher v1.10.4 (CxW X Thyo).
+"""Build the packages for ThyoMC Launcher v1.10.8 (CxW X Thyo).
 
-Outputs, per architecture (Linux ``amd64``/``arm64``, macOS ``x86_64``/``arm64``):
+Outputs, per architecture (Linux ``amd64``/``arm64``, macOS ``x86_64``/``arm64``,
+Windows ``x86_64``/``arm64``):
 
-* macOS: ``cxw-x-thyo-launcher-1.10.4-macos-<arch>.zip`` containing
+* Windows: ``cxw-x-thyo-launcher-1.10.8-windows-<arch>.zip`` — portable
+  bundle (``launcher.py``, ``ThyoMC-Launcher.bat``, assets, optional
+  ``game/cxw-x-thyo.exe``); run the ``.bat`` (needs Python 3 + Tkinter).
+* macOS: ``cxw-x-thyo-launcher-1.10.8-macos-<arch>.zip`` containing
   ``ThyoMC Launcher.app`` (Info.plist, a wrapper that finds a Tk-capable
   python3, ``AppIcon.icns`` generated from ``wallp/logo.png``) plus the
   plain portable layout at the tar root.
-* ``cxw-x-thyo-launcher_1.10.4_<arch>.deb`` — a real Debian package,
+* ``cxw-x-thyo-launcher_1.10.8_<arch>.deb`` — a real Debian package,
   written with the standard library only (``ar`` + tar.gz members), so
   it builds on any host with a plain ``python3``. Layout:
   ``/usr/lib/cxw-x-thyo/`` (launcher, assets, optional game binary),
   ``/usr/bin/cxw-x-thyo-launcher``, the desktop entry and the icon.
-* ``cxw-x-thyo-launcher-1.10.4-linux-<arch>.zip`` — the portable
+* ``cxw-x-thyo-launcher-1.10.8-linux-<arch>.zip`` — the portable
   bundle: extract anywhere and run ``./cxw-x-thyo-launcher.sh``.
 
 Pass ``--game-bin`` (and optionally ``--prepare-bin``) pointing at a
@@ -43,9 +47,10 @@ from pathlib import Path
 
 APP_ID = "cxw-x-thyo"
 PACKAGE = "cxw-x-thyo-launcher"
-VERSION = "1.10.4"
+VERSION = "1.10.8"
 ARCHES = ("amd64", "arm64")  # Linux (.deb) naming
 MAC_ARCHES = ("x86_64", "arm64")  # macOS naming: Intel + Apple Silicon
+WINDOWS_ARCHES = ("x86_64", "arm64")  # Windows naming: x64 + ARM64
 
 LAUNCHER_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = LAUNCHER_DIR.parent
@@ -67,8 +72,8 @@ echo "Pintasan terpasang: ~/.local/share/applications/cxw-x-thyo-launcher.deskto
 # Nama pintasan di menu aplikasi: ThyoMC Launcher
 """
 
-README_TXT = """\
-ThyoMC Launcher 1.10.4 — CxW X Thyo: Minecraft: Rust Edition
+README_TXT = f"""\
+ThyoMC Launcher {VERSION} — CxW X Thyo: Minecraft: Rust Edition
 ============================================================
 
 Portable (Linux amd64/arm64):
@@ -78,16 +83,17 @@ Portable (Linux amd64/arm64):
     sudo apt install python3 python3-tk python3-pil libasound2t64 libudev1 libvulkan1
 
 .deb:
-  sudo apt install ./cxw-x-thyo-launcher_1.10.4_<arch>.deb
+  sudo apt install ./cxw-x-thyo-launcher_{VERSION}_<arch>.deb
   Lalu buka "ThyoMC Launcher" dari menu aplikasi.
 
 Cara pakai:
   Tombol utama bertuliskan Install sebelum game terpasang, lalu berubah
   menjadi Play. Lokasi install default /home/<user>/com.cocoxwho.thyomc
   dan bisa diubah di Pengaturan (sidebar kiri), sama seperti Cek Update.
-  Install mengunduh Minecraft Java Edition 26.3 dari Mojang dan JDK 25
-  (Eclipse Temurin) otomatis, lalu menyiapkan resources — tidak perlu
-  launcher resmi. Kamu harus memiliki lisensi Minecraft Java Edition.
+  Install mengunduh Minecraft Java Edition 26.3 dari Mojang dan Java 25
+  (JDK Eclipse Temurin untuk OS/arsitekturmu — hanya bila belum ada
+  Java 25+ di mesin) otomatis, lalu menyiapkan resources. Tanpa akun
+  Microsoft/Ely.by: Play langsung jalan, login Ely.by hanya opsional.
 """
 
 
@@ -110,6 +116,18 @@ def binary_arch(path: Path) -> str | None:
         endian = "little" if head[:4] == b"\xcf\xfa\xed\xfe" else "big"
         cputype = int.from_bytes(head[4:8], endian)
         return {0x01000007: "x86_64", 0x0100000C: "arm64"}.get(cputype, f"macho-{cputype}")
+    if head[:2] == b"MZ":  # Windows PE: e_lfanew at 0x3C, machine after "PE\0\0"
+        with open(path, "rb") as fh:
+            dos = fh.read(0x40)
+            if len(dos) < 0x40:
+                return None
+            pe_off = int.from_bytes(dos[0x3C:0x40], "little")
+            fh.seek(pe_off)
+            sig = fh.read(6)
+        if len(sig) < 6 or sig[:4] != b"PE\x00\x00":
+            return None
+        machine = int.from_bytes(sig[4:6], "little")
+        return {0x8664: "amd64", 0xAA64: "arm64"}.get(machine, f"pe-{machine:#x}")
     return None
 
 
@@ -183,7 +201,7 @@ def build_deb(arch: str, files: dict[str, tuple[bytes, int]], out: Path) -> Path
         "Depends: python3 (>= 3.10), python3-tk, python3-pil, xdg-utils, "
         "libasound2t64 | libasound2, libudev1, libvulkan1\n"
         "Maintainer: CoCo X Who?\n"
-        f"Description: ThyoMC Launcher 1.10.4 — CxW X Thyo\n"
+        f"Description: ThyoMC Launcher {VERSION} — CxW X Thyo\n"
         " Launcher untuk Minecraft: Rust Edition (CxW X Thyo).\n"
         " Tombol Install memasang game ke /home/<user>/com.cocoxwho.thyomc\n"
         " (bisa diubah di Pengaturan), lalu berubah menjadi Play.\n"
@@ -316,8 +334,8 @@ def _info_plist() -> bytes:
 """.encode("utf-8")
 
 
-MACOS_README = """\
-ThyoMC Launcher 1.10.4 — CxW X Thyo: Minecraft: Rust Edition (macOS)
+MACOS_README = f"""\
+ThyoMC Launcher {VERSION} — CxW X Thyo: Minecraft: Rust Edition (macOS)
 ====================================================================
 
 Buka aplikasi:
@@ -433,6 +451,68 @@ def gather_files(
     return deb_files, tar_files
 
 
+WINDOWS_BAT = """\
+@echo off
+rem ThyoMC Launcher (CxW X Thyo) — Windows portable entry point.
+cd /d "%~dp0"
+where pythonw >nul 2>&1
+if %ERRORLEVEL%==0 (
+    start "" pythonw launcher.py %*
+) else (
+    python launcher.py %*
+)
+"""
+
+WINDOWS_README_TXT = f"""\
+ThyoMC Launcher {VERSION} — CxW X Thyo: Minecraft: Rust Edition (Windows)
+=========================================================================
+
+Buka launcher:
+  Klik dua kali ThyoMC-Launcher.bat (butuh Python 3 dengan Tkinter;
+  python.org installer menyertakan Tkinter — centang "tcl/tk" saat install,
+  plus Pillow bila ada:  pip install pillow).
+
+Cara pakai:
+  Tombol utama Install -> berubah jadi Play setelah terpasang. Install
+  mengunduh game (bila belum ikut di paket), Minecraft Java Edition 26.3
+  dari Mojang, dan Java 25 (JDK Eclipse Temurin untuk Windows x64/ARM64
+  sesuai mesinmu — hanya bila belum ada Java 25+) otomatis, lalu
+  menyiapkan resources. Tanpa akun Microsoft/Ely.by: Play langsung
+  jalan; login Ely.by di Pengaturan hanya opsional untuk skin/nama
+  premium di server online.
+  Lokasi install default: %USERPROFILE%\\com.cocoxwho.thyomc
+  (bisa diubah di Pengaturan). Pengaturan disimpan di
+  %APPDATA%\\CxW X Thyo\\settings.json.
+"""
+
+
+def gather_windows_files(
+    arch: str,
+    game_bin: Path | None,
+    prepare_bin: Path | None,
+) -> dict[str, tuple[bytes, int]]:
+    """Portable Windows zip files: launcher.py + .bat + assets + game/."""
+    launcher_py = LAUNCHER_DIR / "launcher.py"
+    logo = REPO_ROOT / "wallp" / "logo.png"
+    banner = REPO_ROOT / "wallp" / "rust.png"
+    for needed in (launcher_py, logo, banner):
+        if not needed.is_file():
+            raise SystemExit(f"file wajib tidak ditemukan: {needed}")
+
+    game_files = _collect_game_files(arch, game_bin, prepare_bin)
+    root = f"{PACKAGE}-{VERSION}-windows-{arch}"
+    tar_files: dict[str, tuple[bytes, int]] = {
+        f"{root}/launcher.py": (launcher_py.read_bytes(), 0o644),
+        f"{root}/ThyoMC-Launcher.bat": (WINDOWS_BAT.encode(), 0o644),
+        f"{root}/assets/logo.png": (logo.read_bytes(), 0o644),
+        f"{root}/assets/rust.png": (banner.read_bytes(), 0o644),
+        f"{root}/README.txt": (WINDOWS_README_TXT.encode(), 0o644),
+    }
+    for rel, blob in game_files.items():
+        tar_files[f"{root}/{rel}"] = blob
+    return tar_files
+
+
 def build_all(arches, game_bin, prepare_bin, out_dir: Path, os_name: str = "linux") -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     built: list[Path] = []
@@ -441,6 +521,11 @@ def build_all(arches, game_bin, prepare_bin, out_dir: Path, os_name: str = "linu
             mac_files = gather_macos_files(arch, game_bin, prepare_bin)
             bundle = out_dir / f"{PACKAGE}-{VERSION}-macos-{arch}.zip"
             built.append(build_zip(arch, mac_files, bundle))
+            continue
+        if os_name == "windows":
+            win_files = gather_windows_files(arch, game_bin, prepare_bin)
+            bundle = out_dir / f"{PACKAGE}-{VERSION}-windows-{arch}.zip"
+            built.append(build_zip(arch, win_files, bundle))
             continue
         deb_files, tar_files = gather_files(arch, game_bin, prepare_bin)
         deb = out_dir / f"{PACKAGE}_{VERSION}_{arch}.deb"
@@ -451,9 +536,9 @@ def build_all(arches, game_bin, prepare_bin, out_dir: Path, os_name: str = "linu
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Build ThyoMC Launcher Linux packages (CxW X Thyo)")
-    parser.add_argument("--os", choices=("linux", "macos"), default="linux")
-    parser.add_argument("--arch", choices=(*ARCHES, *MAC_ARCHES, "all"), default="all")
+    parser = argparse.ArgumentParser(description="Build ThyoMC Launcher packages (CxW X Thyo)")
+    parser.add_argument("--os", choices=("linux", "macos", "windows"), default="linux")
+    parser.add_argument("--arch", choices=(*ARCHES, *MAC_ARCHES, *WINDOWS_ARCHES, "all"), default="all")
     parser.add_argument("--game-bin", type=Path, help="Linux game binary for the arch, bundled into the packages")
     parser.add_argument("--prepare-bin", type=Path, help="Linux prepare binary, bundled with --game-bin")
     parser.add_argument("--out", type=Path, default=LAUNCHER_DIR / "dist")
@@ -465,7 +550,11 @@ def main(argv=None) -> int:
         if path is not None and not path.is_file():
             parser.error(f"{label} not found: {path}")
 
-    pool = MAC_ARCHES if args.os == "macos" else ARCHES
+    pool = (
+        MAC_ARCHES if args.os == "macos"
+        else WINDOWS_ARCHES if args.os == "windows"
+        else ARCHES
+    )
     if args.arch != "all" and args.arch not in pool:
         parser.error(f"--arch {args.arch} is not a {args.os} arch (choose from {pool})")
     arches = pool if args.arch == "all" else (args.arch,)

@@ -19,7 +19,22 @@ permissions:
   contents: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install Pillow (skin rendering tests)
+        run: python -m pip install --quiet pillow
+      - name: Run launcher test suite
+        run: python tests/test_cxw_x_thyo_launcher.py
+
   packages:
+    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +56,12 @@ jobs:
           - runner: macos-15
             os: macos
             arch: arm64
+          - runner: windows-2022
+            os: windows
+            arch: x86_64
+          - runner: windows-11-arm
+            os: windows
+            arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout ThyoMC Launcher (this repo, game source vendored in cxw-x-thyo/)
@@ -60,9 +81,15 @@ jobs:
         shell: bash
         working-directory: cxw-x-thyo
         run: |
+          # Windows binaries carry .exe; Linux/macOS do not.
+          if [ "${{ matrix.os }}" = "windows" ]; then
+            BIN=cxw-x-thyo.exe; PREP=cxw-x-thyo-prepare.exe
+          else
+            BIN=cxw-x-thyo; PREP=cxw-x-thyo-prepare
+          fi
           cargo build --locked --release --quiet -p cxw-x-thyo-game --bin cxw-x-thyo -p cxw-x-thyo-prepare --bin cxw-x-thyo-prepare
-          test -s target/release/cxw-x-thyo
-          test -s target/release/cxw-x-thyo-prepare
+          test -s "target/release/$BIN"
+          test -s "target/release/$PREP"
           test -s research-lock.json
           test -d mods/cxw-x-thyo/src/test/java/dev/cxwxthyo/parity
       - name: Install Pillow (full .icns icon sizes from logo.png)
@@ -78,11 +105,18 @@ jobs:
       - name: Build packages with the game bundled
         shell: bash
         run: |
-          python3 cxw-x-thyo-launcher/packaging/build_packages.py \
+          if [ "${{ matrix.os }}" = "windows" ]; then
+            BIN=cxw-x-thyo.exe; PREP=cxw-x-thyo-prepare.exe
+          else
+            BIN=cxw-x-thyo; PREP=cxw-x-thyo-prepare
+          fi
+          # Windows runners may only expose `python`, not `python3`.
+          PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
+          "$PY" cxw-x-thyo-launcher/packaging/build_packages.py \
             --os "${{ matrix.os }}" \
             --arch "${{ matrix.arch }}" \
-            --game-bin cxw-x-thyo/target/release/cxw-x-thyo \
-            --prepare-bin cxw-x-thyo/target/release/cxw-x-thyo-prepare \
+            --game-bin "cxw-x-thyo/target/release/$BIN" \
+            --prepare-bin "cxw-x-thyo/target/release/$PREP" \
             --out dist-assets
           ls -la dist-assets
           # No empty artifacts (per-file check; "find -exec {} +" joins all

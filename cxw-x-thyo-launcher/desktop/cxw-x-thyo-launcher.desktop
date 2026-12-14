@@ -2,7 +2,7 @@
 Type=Application
 Name=ThyoMC Launcher
 GenericName=CxW X Thyo game launcher
-Comment=Install dan mainkan Minecraft: Rust Edition (CxW X Thyo) v1.10.4
+Comment=Install dan mainkan Minecraft: Rust Edition (CxW X Thyo) v1.10.8
 Exec=cxw-x-thyo-launcher
 Icon=cxw-x-thyo
 Terminal=false

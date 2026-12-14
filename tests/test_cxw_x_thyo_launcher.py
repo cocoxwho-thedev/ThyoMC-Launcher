@@ -63,6 +63,7 @@ class LauncherCoreTest(unittest.TestCase):
             launcher.ENV_JAVA_HOME,
             launcher.ENV_JAVA_URL,
             launcher.ENV_JAVA_SHA256,
+            "JAVA_HOME",
         ]
         saved = {k: os.environ.get(k) for k in env_keys}
         for key in env_keys:
@@ -105,7 +106,7 @@ class LauncherCoreTest(unittest.TestCase):
         self.assertTrue(self.layout.is_installed())
         self.assertTrue(self.layout.game_binary.is_file())
         self.assertTrue(self.layout.prepare_binary.is_file())
-        self.assertEqual(state["launcher_version"], "1.10.4")
+        self.assertEqual(state["launcher_version"], launcher.VERSION)
         on_disk = json.loads(self.layout.state_file.read_text())
         self.assertTrue(on_disk["installed_at"])
         status = launcher.status_dict(self.layout)
@@ -409,9 +410,9 @@ class PackageBuildTest(unittest.TestCase):
                     (arch,), self.stub_game, None, self.out
                 )
                 deb_path, tar_path = built
-                self.assertEqual(deb_path.name, f"cxw-x-thyo-launcher_1.10.4_{arch}.deb")
+                self.assertEqual(deb_path.name, f"cxw-x-thyo-launcher_{builder.VERSION}_{arch}.deb")
                 self.assertEqual(
-                    tar_path.name, f"cxw-x-thyo-launcher-1.10.4-linux-{arch}.zip"
+                    tar_path.name, f"cxw-x-thyo-launcher-{builder.VERSION}-linux-{arch}.zip"
                 )
                 members = _read_ar(deb_path)
                 self.assertEqual(set(members), {"debian-binary", "control.tar.gz", "data.tar.gz"})
@@ -421,7 +422,7 @@ class PackageBuildTest(unittest.TestCase):
                 ) as tf:
                     control_text = tf.extractfile("./control").read().decode()
                 self.assertIn("Package: cxw-x-thyo-launcher", control_text)
-                self.assertIn("Version: 1.10.4", control_text)
+                self.assertIn(f"Version: {builder.VERSION}", control_text)
                 self.assertIn(f"Architecture: {arch}", control_text)
                 self.assertIn("python3-tk", control_text)
                 # Runtime libraries the bundled game links against.
@@ -447,13 +448,13 @@ class PackageBuildTest(unittest.TestCase):
                 with zipfile.ZipFile(tar_path) as zf:
                     names = zf.namelist()
                     readme = zf.read(
-                        f"cxw-x-thyo-launcher-1.10.4-linux-{arch}/README.txt"
+                        f"cxw-x-thyo-launcher-{builder.VERSION}-linux-{arch}/README.txt"
                     ).decode()
                     banner_blob = zf.read(
-                        f"cxw-x-thyo-launcher-1.10.4-linux-{arch}/assets/rust.png"
+                        f"cxw-x-thyo-launcher-{builder.VERSION}-linux-{arch}/assets/rust.png"
                     )
                     sh_info = zf.getinfo(
-                        f"cxw-x-thyo-launcher-1.10.4-linux-{arch}/cxw-x-thyo-launcher.sh"
+                        f"cxw-x-thyo-launcher-{builder.VERSION}-linux-{arch}/cxw-x-thyo-launcher.sh"
                     )
                 self.assertTrue((sh_info.external_attr >> 16) & 0o111)
                 self.assertTrue(
@@ -484,9 +485,9 @@ class PackageBuildTest(unittest.TestCase):
         built = builder.build_all(("x86_64",), self.stub_game, None, self.out, os_name="macos")
         tar_path = built[0]
         self.assertEqual(
-            tar_path.name, "cxw-x-thyo-launcher-1.10.4-macos-x86_64.zip"
+            tar_path.name, f"cxw-x-thyo-launcher-{builder.VERSION}-macos-x86_64.zip"
         )
-        app = "cxw-x-thyo-launcher-1.10.4-macos-x86_64/ThyoMC Launcher.app"
+        app = f"cxw-x-thyo-launcher-{builder.VERSION}-macos-x86_64/ThyoMC Launcher.app"
         with zipfile.ZipFile(tar_path) as zf:
             names = zf.namelist()
             plist = zf.read(f"{app}/Contents/Info.plist").decode()
@@ -499,6 +500,25 @@ class PackageBuildTest(unittest.TestCase):
         self.assertTrue((wrapper.external_attr >> 16) & 0o111)
         self.assertTrue(icns.startswith(b"icns"))
         self.assertIn(b"ic10", icns)
+
+    def test_windows_zip_layout(self):
+        import zipfile
+
+        win_game = self.stub_dir / "target" / "release" / "cxw-x-thyo.exe"
+        win_game.write_text(STUB_GAME)  # text stub: PE arch check passes through
+        built = builder.build_all(("x86_64",), win_game, None, self.out, os_name="windows")
+        zip_path = built[0]
+        self.assertEqual(
+            zip_path.name, f"cxw-x-thyo-launcher-{builder.VERSION}-windows-x86_64.zip"
+        )
+        root = f"cxw-x-thyo-launcher-{builder.VERSION}-windows-x86_64"
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            bat = zf.read(f"{root}/ThyoMC-Launcher.bat").decode()
+        self.assertIn(f"{root}/launcher.py", names)
+        self.assertIn(f"{root}/game/cxw-x-thyo.exe", names)
+        self.assertIn(f"{root}/assets/rust.png", names)
+        self.assertIn("pythonw", bat)
 
     def test_binary_arch_and_icns_helpers(self):
         import struct
@@ -518,6 +538,16 @@ class PackageBuildTest(unittest.TestCase):
         icns = builder.make_icns((ROOT / "wallp" / "logo.png").read_bytes())
         self.assertTrue(icns.startswith(b"icns"))
         self.assertIn(b"ic10", icns)
+        # Minimal PE headers: x86-64 and ARM64 machine types.
+        for machine, expected in ((0x8664, "amd64"), (0xAA64, "arm64")):
+            pe = bytearray(128)
+            pe[0:2] = b"MZ"
+            struct.pack_into("<I", pe, 0x3C, 64)
+            pe[64:68] = b"PE\x00\x00"
+            struct.pack_into("<H", pe, 68, machine)
+            fake_pe = self.stub_dir / "fake-pe"
+            fake_pe.write_bytes(bytes(pe))
+            self.assertEqual(builder.binary_arch(fake_pe), expected)
 
     def test_rebrand_no_old_names_in_shipped_launcher_files(self):
         # The launcher's name stays ThyoMC Launcher; the game underneath is
@@ -560,6 +590,7 @@ class RuntimeDownloadTest(unittest.TestCase):
             launcher.ENV_OFFLINE, launcher.ENV_SKIP_RUNTIME,
             launcher.ENV_MINECRAFT_DIR, launcher.ENV_VERSION_JSON_URL,
             launcher.ENV_JAVA_HOME, launcher.ENV_JAVA_URL, launcher.ENV_JAVA_SHA256,
+            "JAVA_HOME",
         ]
         saved = {k: os.environ.get(k) for k in self.env_keys}
         for key in self.env_keys:
@@ -683,7 +714,16 @@ class RuntimeDownloadTest(unittest.TestCase):
         return raw.getvalue()
 
     def test_ensure_java_installs_managed_jdk25(self):
+        if os.name == "nt":
+            self.skipTest("fake JDK is a POSIX shell script stub")
         import hashlib
+        from unittest import mock
+
+        # A Java 25+ on this machine's PATH would (correctly) be reused
+        # instead of downloading — hide it so the download path is tested.
+        _which_patch = mock.patch.object(launcher.shutil, "which", return_value=None)
+        _which_patch.start()
+        self.addCleanup(_which_patch.stop)
 
         tar_bytes = self._fake_jdk_tar()
         sha256 = hashlib.sha256(tar_bytes).hexdigest()
@@ -715,6 +755,89 @@ class RuntimeDownloadTest(unittest.TestCase):
         again = launcher.ensure_java(self.layout, fetcher=forbidden, json_fetcher=forbidden)
         self.assertEqual(again, home)
 
+    def test_adoptium_os_arch_per_os_and_arch(self):
+        self.assertEqual(launcher.adoptium_os_arch("Windows", "AMD64"), ("windows", "x64"))
+        self.assertEqual(launcher.adoptium_os_arch("Windows", "ARM64"), ("windows", "aarch64"))
+        self.assertEqual(launcher.adoptium_os_arch("Linux", "x86_64"), ("linux", "x64"))
+        self.assertEqual(launcher.adoptium_os_arch("Linux", "aarch64"), ("linux", "aarch64"))
+        self.assertEqual(launcher.adoptium_os_arch("Darwin", "x86_64"), ("mac", "x64"))
+        self.assertEqual(launcher.adoptium_os_arch("Darwin", "arm64"), ("mac", "aarch64"))
+        with self.assertRaises(RuntimeError):
+            launcher.adoptium_os_arch("FreeBSD", "riscv64")
+
+    def test_existing_java25_is_reused_without_download(self):
+        from unittest import mock
+
+        fake_home = self.base / "system-jdk-25"
+        fake_bin = fake_home / "bin" / ("java.exe" if os.name == "nt" else "java")
+        fake_bin.parent.mkdir(parents=True)
+        fake_bin.write_text("stub")
+        os.environ["JAVA_HOME"] = str(fake_home)
+
+        def fake_major(path):
+            return 25 if Path(path) == fake_bin else None
+
+        def forbidden(url):
+            raise AssertionError("existing Java 25 must be reused, no download")
+
+        with mock.patch.object(launcher, "java_major_of", fake_major), \
+                mock.patch.object(launcher.shutil, "which", return_value=None):
+            home = launcher.ensure_java(self.layout, fetcher=forbidden, json_fetcher=forbidden)
+            self.assertEqual(home, fake_home)
+            self.assertTrue(launcher.java_ready(self.layout))
+
+    def test_extract_jdk_zip_windows_layout(self):
+        import zipfile as zipmod
+
+        archive = self.base / "jdk-25.zip"
+        with zipmod.ZipFile(archive, "w") as zf:
+            zf.writestr("jdk-25.0.1/bin/java.exe", b"MZ-stub")
+            zf.writestr("jdk-25.0.1/bin/javac.exe", b"MZ-stub")
+            zf.writestr("jdk-25.0.1/lib/release", b"JAVA_VERSION=\"25\"")
+        dest = self.base / "extracted-zip"
+        home = launcher._extract_jdk(archive, dest)
+        self.assertTrue((home / "bin" / "java.exe").is_file())
+        self.assertEqual(home.name, "jdk-25.0.1")
+
+    def test_ensure_java_windows_arm64_falls_back_to_x64(self):
+        if os.name == "nt":
+            self.skipTest("fake JDK is a POSIX shell script stub")
+        import hashlib
+        import urllib.error
+        from unittest import mock
+
+        _which_patch = mock.patch.object(launcher.shutil, "which", return_value=None)
+        _which_patch.start()
+        self.addCleanup(_which_patch.stop)
+
+        tar_bytes = self._fake_jdk_tar()
+        sha256 = hashlib.sha256(tar_bytes).hexdigest()
+        seen_arches = []
+
+        def json_fetcher(url):
+            seen_arches.append(url)
+            if "architecture=aarch64" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            self.assertIn("architecture=x64", url)
+            self.assertIn("os=windows", url)
+            return [{"release_name": "jdk-25.0.1+2", "binaries": [{"package": {
+                "name": "jdk-25.0.1.zip",
+                "link": "https://example.invalid/jdk-25.0.1.zip",
+                "checksum": sha256, "size": len(tar_bytes),
+            }}]}]
+
+        def fetcher(url):
+            self.assertEqual(url, "https://example.invalid/jdk-25.0.1.zip")
+            return tar_bytes
+
+        with mock.patch.object(
+            launcher, "_adoptium_os_arch", return_value=("windows", "aarch64")
+        ):
+            home = launcher.ensure_java(
+                self.layout, fetcher=fetcher, json_fetcher=json_fetcher)
+        self.assertEqual(home, self.layout.java_dir)
+        self.assertEqual(len(seen_arches), 2)  # ARM64 tried, x64 fallback used
+
     def test_install_game_copies_prepare_payload(self):
         root = self.base / "src"
         parity = root / "mods/cxw-x-thyo/src/test/java/dev/cxwxthyo/parity"
@@ -737,6 +860,8 @@ class RuntimeDownloadTest(unittest.TestCase):
         self.assertTrue((self.layout.game_dir / "exporters/server/dev/cxwxthyo/parity/Helper.class").is_file())
 
     def test_ensure_resources_passes_runtime_flags_to_prepare(self):
+        if os.name == "nt":
+            self.skipTest("stub prepare tool is a POSIX shebang script")
         stage = self.base / "stage"
         stage.mkdir()
         game = stage / launcher.GAME_BIN_NAME
@@ -934,6 +1059,41 @@ class RuntimeDownloadTest(unittest.TestCase):
                       if p[0] > 90 and p[2] > 90 and p[1] < 70 and p[3] > 200)
         self.assertGreater(magenta, 1000)
 
+    def test_skin_3d_slim_model_and_overlay_layers(self):
+        from PIL import Image
+
+        skin = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        # Classic base parts (same painting helper as the 3D test above).
+        colors = {"head": (200, 0, 0, 255), "torso": (0, 200, 0, 255),
+                  "right_arm": (0, 0, 200, 255), "left_arm": (200, 200, 0, 255),
+                  "right_leg": (200, 0, 200, 255), "left_leg": (0, 200, 200, 255)}
+        for name, (_piv, _mn, _mx, (ox, oy), w, h, d) in launcher._PART_BOXES.items():
+            skin.paste(Image.new("RGBA", (2 * d + 2 * w, h + d), colors[name]), (ox, oy))
+        # Jacket overlay (torso second layer at (20,32)) in magenta: it must
+        # render over the green base torso in a front 3D view.
+        ox, oy = launcher._OVERLAY_ORIGINS["torso"]
+        skin.paste(Image.new("RGBA", (24, 16), (255, 0, 255, 255)), (ox, oy))
+        buf = io.BytesIO()
+        skin.save(buf, "PNG")
+        png = buf.getvalue()
+
+        def opaque(img):
+            return sum(1 for p in img.getdata() if p[3] > 0)
+
+        front = launcher.render_skin_3d(png, None, yaw=0.0, width=400, height=400)
+        self.assertIsNotNone(front)
+        magenta = sum(1 for p in front.getdata()
+                      if p[0] > 90 and p[2] > 90 and p[1] < 70 and p[3] > 200)
+        self.assertGreater(magenta, 500)
+
+        # Slim (Alex) arms render with the slim geometry and differ from classic.
+        slim = launcher.render_skin_3d(png, None, yaw=0.0, width=400, height=400, slim=True)
+        self.assertIsNotNone(slim)
+        self.assertGreater(opaque(slim), 3000)
+        self.assertNotEqual(front.tobytes(), slim.tobytes())
+        flat_slim = launcher.render_skin_preview(png, None, back=False, slim=True)
+        self.assertIsNotNone(flat_slim)
+
     def test_game_env_wires_custom_cape_only_when_present(self):
         os.environ.pop("CXW_X_THYO_OFFLINE_CAPE", None)
         self.assertNotIn("CXW_X_THYO_OFFLINE_CAPE", launcher.game_env())
@@ -959,6 +1119,8 @@ class RuntimeDownloadTest(unittest.TestCase):
                       calls[len(before):])
 
     def test_locate_builds_from_vendored_source_with_fake_cargo(self):
+        if os.name == "nt":
+            self.skipTest("fake cargo is a POSIX shell script stub")
         repo = self.base / "repo"
         game_root = repo / "cxw-x-thyo"
         (game_root / "crates/cxw-x-thyo-game").mkdir(parents=True)
@@ -996,8 +1158,8 @@ class RuntimeDownloadTest(unittest.TestCase):
         def fake_urlretrieve(url, dest):
             self.assertIn("releases/latest/download", url)
             with zipmod.ZipFile(dest, "w") as zf:
-                zf.writestr("bundle/game/cxw-x-thyo", "#!/bin/sh\nexit 0\n")
-                zf.writestr("bundle/game/cxw-x-thyo-prepare", "#!/bin/sh\nexit 0\n")
+                zf.writestr(f"bundle/game/{launcher.GAME_BIN_NAME}", "#!/bin/sh\nexit 0\n")
+                zf.writestr(f"bundle/game/{launcher.PREPARE_BIN_NAME}", "#!/bin/sh\nexit 0\n")
                 zf.writestr("bundle/research-lock.json", "{}")
                 zf.writestr("bundle/mods/cxw-x-thyo/keep.txt", "x")
 
@@ -1011,7 +1173,7 @@ class RuntimeDownloadTest(unittest.TestCase):
             for key, value in saved.items():
                 if value is not None:
                     os.environ[key] = value
-        self.assertEqual(source.game.name, "cxw-x-thyo")
+        self.assertEqual(source.game.name, launcher.GAME_BIN_NAME)
         self.assertIsNotNone(source.prepare)
         self.assertEqual(source.root.name, "bundle")
         self.assertTrue((source.root / "research-lock.json").is_file())

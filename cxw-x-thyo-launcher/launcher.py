@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ThyoMC Launcher — CxW X Thyo: Minecraft: Rust Edition (Linux, Python).
+"""ThyoMC Launcher — CxW X Thyo: Minecraft: Rust Edition (Linux/macOS/Windows, Python).
 
 The window mirrors the reference mockup: a pale-blue sidebar with the
 logo (Minecraft: Rust Edition, Pengaturan/Settings, Cek Update), a
@@ -32,10 +32,18 @@ official launcher is required:
   official-launcher layout (``versions/26.3/``, ``libraries/``,
   ``assets/``). The version JSON is the exact file pinned by the game's
   ``research-lock.json`` and every file is SHA-1-verified.
-* **Eclipse Temurin JDK 25** is downloaded from Adoptium into
-  ``<home>/runtime/jdk-25/`` (SHA-256-verified). A JDK, not a JRE,
-  because the game's exporters are compiled with ``javac`` on first
-  prepare when no precompiled bundle is shipped.
+* **Java 25 only when needed**: an existing JDK 25+ (``CXW_X_THYO_JAVA_HOME``,
+  ``JAVA_HOME``, or ``java`` on PATH) is reused as-is; otherwise the
+  Eclipse Temurin JDK 25 build for *this* OS/architecture (Linux/macOS
+  tar.gz, Windows zip; x86_64 or arm64/aarch64 via Adoptium) is
+  downloaded into ``<home>/runtime/jdk-25/`` (SHA-256-verified). A JDK,
+  not a JRE, because the game's exporters are compiled with ``javac``
+  on first prepare when no precompiled bundle is shipped.
+* **No account check, ever**: neither Install nor Play asks for (or
+  requires) a Microsoft account — the Mojang downloads above come from
+  the public CDN, and Play starts straight away. Ely.by login stays
+  optional (premium name/skin on online servers); without a session
+  the game plays offline.
 * The game's prepare tool then builds the resources from those files
   (``--prepare --complete`` with ``--minecraft-dir``, ``--server-jar``
   and ``--java-home`` pointed at the downloads above), so Play works
@@ -92,7 +100,7 @@ from pathlib import Path
 APP_NAME = "CxW X Thyo"
 LAUNCHER_NAME = "ThyoMC Launcher"
 GAME_TITLE = "Minecraft: Rust Edition"
-VERSION = "1.10.4"
+VERSION = "1.10.8"
 # The launcher's GitHub home: Cek Update reads its latest release. The
 # game itself is CxW X Thyo underneath ThyoMC Launcher's name.
 DEFAULT_UPDATE_REPO = "cocoxwho-thedev/ThyoMC-Launcher"
@@ -102,10 +110,11 @@ DEFAULT_INSTALL_DIRNAME = "com.cocoxwho.thyomc"
 # ``cxw-x-thyo/`` builds ``cxw-x-thyo`` / ``cxw-x-thyo-prepare``. The
 # pre-rebrand names are still recognised when locating a binary bundled
 # by an older package.
-GAME_BIN_NAME = "cxw-x-thyo"
-PREPARE_BIN_NAME = "cxw-x-thyo-prepare"
-LEGACY_GAME_BIN_NAME = "cxw-rust-system"
-LEGACY_PREPARE_BIN_NAME = "cxw-rust-prepare"
+_EXE = ".exe" if os.name == "nt" else ""
+GAME_BIN_NAME = f"cxw-x-thyo{_EXE}"
+PREPARE_BIN_NAME = f"cxw-x-thyo-prepare{_EXE}"
+LEGACY_GAME_BIN_NAME = f"cxw-rust-system{_EXE}"
+LEGACY_PREPARE_BIN_NAME = f"cxw-rust-prepare{_EXE}"
 DISPLAY_GAME_NAME = GAME_BIN_NAME
 RESOURCES_MANIFEST = "cxw-x-thyo-resources.json"
 LEGACY_RESOURCES_MANIFEST = "cxw-rust-resources.json"
@@ -188,10 +197,19 @@ def pure_default_home() -> Path:
 
 
 def settings_path() -> Path:
-    """Where Pengaturan choices live (overridable for tests)."""
+    """Where Pengaturan choices live (overridable for tests).
+
+    Windows uses ``%APPDATA%\\CxW X Thyo\\settings.json``; elsewhere the
+    XDG location (``~/.config/cxw-x-thyo/settings.json``) is unchanged
+    so existing Linux/macOS settings and accounts keep being found.
+    """
     override = os.environ.get(ENV_CONFIG)
     if override:
         return Path(override).expanduser()
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+        return base / "CxW X Thyo" / "settings.json"
     xdg = os.environ.get("XDG_CONFIG_HOME")
     base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
     return base / "cxw-x-thyo" / "settings.json"
@@ -663,6 +681,29 @@ _SKIN_PARTS = {
 }
 _HEAD_OVERLAY_ORIGIN = (32, 0)
 
+# Second-layer (overlay) origins in the 64x64 layout: jacket, sleeves and
+# pants. Rendered inflated by half a texel over the base parts, like the
+# head overlay above — the layers a real skin actually wears in game.
+_OVERLAY_ORIGINS = {
+    "torso": (20, 32),
+    "right_arm": (44, 16),
+    "left_arm": (36, 48),
+    "right_leg": (4, 32),
+    "left_leg": (20, 48),
+}
+
+
+def _skin_parts_for(slim: bool = False) -> dict:
+    """UV parts for the classic or slim (Alex) model.
+
+    Slim arms are 3 texels wide (not 4); every other part is identical.
+    """
+    parts = dict(_SKIN_PARTS)
+    if slim:
+        parts["right_arm"] = (40, 16, 3, 12, 4)
+        parts["left_arm"] = (32, 48, 3, 12, 4)
+    return parts
+
 
 def _skin_faces(skin, ox, oy, w, h, d):
     def region(x, y, ww, hh):
@@ -701,7 +742,7 @@ def _blit_quad(canvas, src, dst_pts):
     canvas.alpha_composite(face)
 
 
-def render_skin_preview(skin_png, cape_png=None, *, back: bool = False, scale: int = 7):
+def render_skin_preview(skin_png, cape_png=None, *, back: bool = False, scale: int = 7, slim: bool = False):
     """A 3D-ish preview image of a skin (front or back), or None without Pillow.
 
     Drawn in texel space (front faces textured, top/right faces textured
@@ -732,16 +773,23 @@ def render_skin_preview(skin_png, cape_png=None, *, back: bool = False, scale: i
     DX, DY = 3, -3
     W, H = 16 + DX + 1, 38
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    faces = {name: _skin_faces(skin, *spec) for name, spec in _SKIN_PARTS.items()}
+    parts = _skin_parts_for(slim)
+    faces = {name: _skin_faces(skin, *spec) for name, spec in parts.items()}
     head_over = _skin_faces(skin, *_HEAD_OVERLAY_ORIGIN, 8, 8, 8)
     for kind in ("front", "back", "top", "right", "left"):
         base = faces["head"][kind]
         over = head_over[kind].copy()
         base.alpha_composite(over)
         faces["head"][kind] = base
+    # Flat second layers composited over the base faces (jacket/sleeves/pants).
+    for name, (ox, oy) in _OVERLAY_ORIGINS.items():
+        _pw, _ph, _pd = parts[name][2], parts[name][3], parts[name][4]
+        over_faces = _skin_faces(skin, ox, oy, _pw, _ph, _pd)
+        for kind in ("front", "back", "top", "right", "left"):
+            faces[name][kind].alpha_composite(over_faces[kind])
 
     def draw_part(name, faces_map, x, y):
-        w, h = _SKIN_PARTS[name][2], _SKIN_PARTS[name][3]
+        w, h = parts[name][2], parts[name][3]
         main = faces_map[name]["back" if back else "front"]
         side = faces_map[name]["left" if back else "right"]
         _blit_quad(canvas, side, [(x + w, y), (x + w + DX, y + DY), (x + w + DX, y + h + DY), (x + w, y + h)])
@@ -776,7 +824,7 @@ def render_skin_preview(skin_png, cape_png=None, *, back: bool = False, scale: i
         draw_cape()
     draw_part(arm_l, faces, 0, 12)
     draw_part("torso", faces, 4, 12)
-    draw_part(arm_r, faces, 12, 12)
+    draw_part(arm_r, faces, 13 if slim else 12, 12)
     if back:
         draw_cape()
     draw_part("head", faces, 4, 4)
@@ -812,6 +860,19 @@ _PART_BOXES = {
     "right_leg": ((-2, 12, 0), (-2, -12, -2), (2, 0, 2), (4, 16), 4, 12, 4),
     "left_leg": ((2, 12, 0), (-2, -12, -2), (2, 0, 2), (16, 48), 4, 12, 4),
 }
+def _part_boxes_for(slim: bool = False) -> dict:
+    """Box geometry for the classic or slim (Alex) model.
+
+    Slim arms are 3 texels wide and hug the outer shoulder edge; all
+    other parts keep the classic geometry.
+    """
+    boxes = dict(_PART_BOXES)
+    if slim:
+        boxes["right_arm"] = ((-4, 24, 0), (0, -12, -2), (3, 0, 2), (40, 16), 3, 12, 4)
+        boxes["left_arm"] = ((4, 24, 0), (-3, -12, -2), (0, 0, 2), (32, 48), 3, 12, 4)
+    return boxes
+
+
 _UPPER_PARTS = {"head", "torso", "right_arm", "left_arm"}
 _HIP = (0.0, 12.0, 0.0)
 
@@ -993,13 +1054,15 @@ def _box_faces(box_min, box_max):
 
 
 def render_skin_3d(skin_png, cape_png=None, *, yaw=0.0, pitch=0.0, pan=(0.0, 0.0),
-                   zoom=1.0, pose=None, width=560, height=400):
+                   zoom=1.0, pose=None, width=560, height=400, slim=False):
     """Render a real 3D view of a skin (and optional cape) with Pillow.
 
     ``yaw``/``pitch`` orbit the camera (radians), ``pan`` is a pixel
-    offset, ``zoom`` scales. ``pose`` comes from _animation_pose (or
-    _neutral_pose). Returns a PIL Image (transparent background) or
-    None when Pillow/a valid skin is unavailable.
+    offset, ``zoom`` scales, ``slim`` selects the Alex arm model.
+    ``pose`` comes from _animation_pose (or _neutral_pose). Returns a
+    PIL Image (transparent background) or None when Pillow/a valid
+    skin is unavailable. Second-layer regions (jacket, sleeves, pants,
+    hat) are rendered inflated over the base parts, as in game.
     """
     try:
         from PIL import Image, ImageEnhance  # noqa: F401
@@ -1064,12 +1127,19 @@ def render_skin_3d(skin_png, cape_png=None, *, yaw=0.0, pitch=0.0, pan=(0.0, 0.0
             world = [to_world(part, c) for c in corners]
             faces.append((world, src, n_view))
 
-    for part, (pivot, bmin, bmax, (ox, oy), w, h, d) in _PART_BOXES.items():
+    boxes = _part_boxes_for(slim)
+    for part, (pivot, bmin, bmax, (ox, oy), w, h, d) in boxes.items():
         add_faces(part, bmin, bmax, _skin_faces(skin, ox, oy, w, h, d))
-    # Head overlay (hat), inflated by half a texel.
-    hmin = tuple(c - 0.5 for c in _PART_BOXES["head"][1])
-    hmax = tuple(c + 0.5 for c in _PART_BOXES["head"][2])
+    # Second layers, each inflated by half a texel over its base part:
+    # hat, jacket, sleeves and pants.
+    hmin = tuple(c - 0.5 for c in boxes["head"][1])
+    hmax = tuple(c + 0.5 for c in boxes["head"][2])
     add_faces("head", hmin, hmax, _skin_faces(skin, *_HEAD_OVERLAY_ORIGIN, 8, 8, 8))
+    for part, (ox, oy) in _OVERLAY_ORIGINS.items():
+        _piv, bmin, bmax, _uv, w, h, d = boxes[part]
+        omin = tuple(c - 0.5 for c in bmin)
+        omax = tuple(c + 0.5 for c in bmax)
+        add_faces(part, omin, omax, _skin_faces(skin, ox, oy, w, h, d))
 
     if cape_png:
         try:
@@ -1377,7 +1447,12 @@ def _default_game_url() -> str:
     anything. CXW_X_THYO_GAME_URL still overrides it when set.
     """
     release_arch, _deb_arch = machine_arches()
-    os_name = "macos" if sys.platform == "darwin" else "linux"
+    if sys.platform == "darwin":
+        os_name = "macos"
+    elif sys.platform.startswith("win"):
+        os_name = "windows"
+    else:
+        os_name = "linux"
     return (
         "https://github.com/cocoxwho-thedev/ThyoMC-Launcher/releases/latest/download/"
         f"cxw-x-thyo-launcher-{VERSION}-{os_name}-{release_arch}.zip"
@@ -1538,7 +1613,8 @@ def install_game(
     def _copy(src: Path, dst: Path) -> None:
         tmp = dst.with_suffix(dst.suffix + ".tmp")
         shutil.copy2(src, tmp)
-        tmp.chmod(0o755)
+        if os.name != "nt":
+            tmp.chmod(0o755)
         os.replace(tmp, dst)
         log(f"  {dst.name}")
 
@@ -1982,22 +2058,118 @@ def java_major_of(java_bin: Path) -> int | None:
     return parse_java_major((proc.stdout or "") + (proc.stderr or ""))
 
 
+def _java_bin_in(home: Path) -> Path:
+    return Path(home) / "bin" / ("java.exe" if os.name == "nt" else "java")
+
+
+def existing_java_homes(layout: Layout) -> list[Path]:
+    """Java homes worth reusing before downloading anything.
+
+    In order: the managed JDK in the install folder, ``CXW_X_THYO_JAVA_HOME``,
+    ``JAVA_HOME``, and the ``java`` executable found on PATH. Only
+    candidates whose ``java -version`` reports >= JAVA_MAJOR count —
+    an older system Java is ignored, never silently downgraded to.
+    """
+    candidates: list[Path] = [layout.java_dir]
+    for env_key in (ENV_JAVA_HOME, "JAVA_HOME"):
+        value = os.environ.get(env_key)
+        if value:
+            candidates.append(Path(value).expanduser())
+    on_path = shutil.which("java")
+    if on_path:
+        path_bin = Path(on_path)
+        # <home>/bin/java(.exe) -> <home>; a bare PATH entry has no home.
+        if path_bin.parent.name.lower() == "bin":
+            candidates.append(path_bin.parent.parent)
+        else:
+            candidates.append(path_bin)
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for cand in candidates:
+        key = str(cand).lower() if os.name == "nt" else str(cand)
+        if key not in seen:
+            seen.add(key)
+            unique.append(cand)
+    return unique
+
+
+def find_existing_java(layout: Layout) -> Path | None:
+    """The first already-installed Java home with major >= JAVA_MAJOR."""
+    for home in existing_java_homes(layout):
+        major = java_major_of(_java_bin_in(home))
+        if major is not None and major >= JAVA_MAJOR:
+            return home
+    return None
+
+
 def java_ready(layout: Layout) -> bool:
-    major = java_major_of(layout.java_bin)
-    return major is not None and major >= JAVA_MAJOR
+    return find_existing_java(layout) is not None
 
 
-def _adoptium_os_arch() -> tuple[str, str]:
+def resolved_java_home(layout: Layout) -> Path:
+    """Java home to hand the prepare tool: the reusable one, else managed."""
+    return find_existing_java(layout) or layout.java_dir
+
+
+def platform_label() -> str:
+    """'os/arch' for logs/status, e.g. 'windows/x86_64', 'linux/aarch64'."""
     system = platform.system().lower()
-    os_name = "mac" if system == "darwin" else "linux" if system == "linux" else ""
-    machine = platform.machine().lower()
-    arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "aarch64", "arm64": "aarch64"}.get(machine, "")
+    os_name = (
+        "windows" if system.startswith("win")
+        else "macos" if system == "darwin"
+        else system or "unknown"
+    )
+    return f"{os_name}/{platform.machine().lower() or 'unknown'}"
+
+
+ADOPTIUM_ARCHES = {
+    "x86_64": "x64",
+    "amd64": "x64",
+    "aarch64": "aarch64",
+    "arm64": "aarch64",
+}
+
+
+def adoptium_os_arch(system: str | None = None, machine: str | None = None) -> tuple[str, str]:
+    """(Adoptium os, Adoptium arch) for this OS/architecture.
+
+    Linux -> arch ``linux`` builds (tar.gz), macOS -> ``mac``, Windows
+    -> ``windows`` (zip). Intel -> ``x64``, ARM -> ``aarch64``.
+    """
+    system = (system if system is not None else platform.system()).lower()
+    os_name = (
+        "windows" if system.startswith("win")
+        else "mac" if system == "darwin"
+        else "linux" if system == "linux"
+        else ""
+    )
+    machine = (machine if machine is not None else platform.machine()).lower()
+    arch = ADOPTIUM_ARCHES.get(machine, "")
     if not os_name or not arch:
         raise RuntimeError(
             f"Platform {platform.system()} {platform.machine()} tidak didukung unduhan Java otomatis. "
             f"Pasang JDK {JAVA_MAJOR} manual lalu set {ENV_JAVA_HOME}."
         )
     return os_name, arch
+
+
+def _adoptium_os_arch() -> tuple[str, str]:
+    return adoptium_os_arch()
+
+
+def _jdk_home_under(dest: Path) -> Path:
+    """The JDK home (folder holding bin/java[.exe]) extracted under ``dest``."""
+    homes = sorted(
+        (
+            p.parent.parent
+            for p in dest.rglob("bin/java*")
+            if p.is_file() and p.name in ("java", "java.exe")
+        ),
+        key=lambda h: len(h.parts),
+    )
+    if not homes:
+        raise RuntimeError("Arsip JDK tidak berisi bin/java.")
+    return homes[0]
 
 
 def _extract_jar_tar(archive: Path, dest: Path) -> Path:
@@ -2012,27 +2184,48 @@ def _extract_jar_tar(archive: Path, dest: Path) -> Path:
             tf.extractall(dest, filter="data")
         except TypeError:  # Python < 3.12 without the data filter
             tf.extractall(dest)
-    homes = sorted(
-        (p.parent.parent for p in dest.rglob("bin/java") if p.is_file()),
-        key=lambda h: len(h.parts),
-    )
-    if not homes:
-        raise RuntimeError("Arsip JDK tidak berisi bin/java.")
-    return homes[0]
+    return _jdk_home_under(dest)
+
+
+def _extract_jdk_zip(archive: Path, dest: Path) -> Path:
+    """Extract a JDK zip (the Windows Adoptium build) safely."""
+    dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive) as zf:
+        for member in zf.namelist():
+            parts = Path(member).parts
+            if member.startswith("/") or ".." in parts or ":" in parts[0]:
+                raise RuntimeError(f"Arsip JDK berisi path tidak aman: {member}")
+        zf.extractall(dest)
+    return _jdk_home_under(dest)
+
+
+def _extract_jdk(archive: Path, dest: Path) -> Path:
+    """Extract a downloaded JDK archive (.zip on Windows, .tar.gz elsewhere)."""
+    if zipfile.is_zipfile(archive):
+        return _extract_jdk_zip(archive, dest)
+    return _extract_jar_tar(archive, dest)
 
 
 def ensure_java(layout: Layout, log=_noop, progress=_noop, *, fetcher=None, json_fetcher=None) -> Path:
-    """Ensure a managed Eclipse Temurin JDK 25 in <home>/runtime/jdk-25.
+    """Ensure a Java 25+ home, downloading JDK 25 only when needed.
 
-    A JDK (with javac), not a JRE: the prepare tool compiles the vanilla
-    exporters on first prepare when no precompiled bundle is shipped.
-    ``CXW_X_THYO_JAVA_HOME`` uses an existing JDK 25 instead.
+    An existing JDK 25+ (managed folder, ``CXW_X_THYO_JAVA_HOME``,
+    ``JAVA_HOME``, or PATH) is returned as-is with no download. A JDK
+    (with javac), not a JRE, is downloaded otherwise: the prepare tool
+    compiles the vanilla exporters on first prepare when no
+    precompiled bundle is shipped, and the Adoptium build picked is
+    the one for this OS/architecture (``.tar.gz`` on Linux/macOS,
+    ``.zip`` on Windows).
     """
     home = layout.java_dir
-    major = java_major_of(layout.java_bin)
-    if major is not None and major >= JAVA_MAJOR:
-        log(f"Java {major} sudah tersedia di {home}.")
-        return home
+    existing = find_existing_java(layout)
+    if existing is not None:
+        major = java_major_of(_java_bin_in(existing))
+        log(
+            f"Java {major} sudah tersedia di {existing} — "
+            "unduhan JDK dilewati."
+        )
+        return existing
     if os.environ.get(ENV_OFFLINE) == "1":
         raise RuntimeError(
             f"Java {JAVA_MAJOR} belum terpasang dan mode offline aktif ({ENV_OFFLINE}=1). "
@@ -2048,7 +2241,23 @@ def ensure_java(layout: Layout, log=_noop, progress=_noop, *, fetcher=None, json
         os_name, arch = _adoptium_os_arch()
         api = ADOPTIUM_ASSETS_URL.format(major=JAVA_MAJOR, arch=arch, os=os_name)
         log(f"Mencari JDK {JAVA_MAJOR} terbaru (Adoptium, {os_name}/{arch})…")
-        data = (json_fetcher or _fetch_json)(api)
+        try:
+            data = (json_fetcher or _fetch_json)(api)
+        except Exception:
+            # Adoptium publishes no Windows ARM64 JDK build: fall back to
+            # the x64 build (Windows runs it under ARM64 emulation) and
+            # say so, instead of dying on a bare HTTP 404.
+            if not (os_name == "windows" and arch == "aarch64"):
+                raise
+            log(
+                "JDK Temurin untuk Windows ARM64 tidak tersedia di Adoptium — "
+                "memakai build Windows x64 (dijalankan lewat emulasi ARM64 "
+                "Windows). Pasang JDK ARM64 manual + set "
+                f"{ENV_JAVA_HOME} untuk native."
+            )
+            arch = "x64"
+            api = ADOPTIUM_ASSETS_URL.format(major=JAVA_MAJOR, arch=arch, os=os_name)
+            data = (json_fetcher or _fetch_json)(api)
         try:
             release = data[0]
             package = release["binaries"][0]["package"]
@@ -2076,13 +2285,13 @@ def ensure_java(layout: Layout, log=_noop, progress=_noop, *, fetcher=None, json
     extracted = layout.home / "runtime" / "extracted"
     if extracted.exists():
         shutil.rmtree(extracted)
-    jdk_home = _extract_jar_tar(archive, extracted)
+    jdk_home = _extract_jdk(archive, extracted)
     if home.exists():
         shutil.rmtree(home)
     shutil.move(str(jdk_home), str(home))
     shutil.rmtree(extracted, ignore_errors=True)
     bin_dir = home / "bin"
-    if bin_dir.is_dir():
+    if bin_dir.is_dir() and os.name != "nt":
         for tool in bin_dir.iterdir():
             try:
                 tool.chmod(0o755)
@@ -2175,8 +2384,9 @@ def ensure_resources(layout: Layout, log=_noop, progress=_noop, start: Path | No
                 mc_info = ensure_minecraft(layout, log=log, progress=_scaled(progress, 0.0, 0.35))
                 prep_base = 0.35
         if java_home is None:
-            if java_ready(layout):
-                java_home = layout.java_dir
+            existing_java = find_existing_java(layout)
+            if existing_java is not None:
+                java_home = existing_java
             else:
                 java_home = ensure_java(layout, log=log, progress=_scaled(progress, 0.35, 0.5))
                 prep_base = max(prep_base, 0.5)
@@ -2202,7 +2412,7 @@ def ensure_resources(layout: Layout, log=_noop, progress=_noop, start: Path | No
     if java_home is not None:
         cmd += ["--java-home", str(java_home)]
     elif java_ready(layout):
-        cmd += ["--java-home", str(layout.java_dir)]
+        cmd += ["--java-home", str(resolved_java_home(layout))]
     if complete:
         cmd.append("--complete")
     proc = subprocess.Popen(
@@ -2408,8 +2618,10 @@ def status_dict(layout: Layout) -> dict:
         "minecraft_dir": str(layout.minecraft_dir),
         "minecraft_ready": mc_ready,
         "java_major": JAVA_MAJOR,
-        "java_home": str(layout.java_dir),
+        "java_home": str(resolved_java_home(layout)),
         "java_ready": j_ready,
+        "platform": platform_label(),
+        "account_required": False,
         "elyby_logged_in": load_session() is not None,
         "elyby_username": (load_session() or {}).get("username"),
     }
@@ -2423,12 +2635,24 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
-    NAVY = "#0b3d66"
-    BLUE = "#1289dc"
-    BLUE_DARK = "#0b6fc4"
-    BLUE_LIGHT = "#e8f3fb"
-    SIDEBAR_BG = "#eef6fd"
-    FONT = "DejaVu Sans"
+    # 1.10.8 clean redesign: soft slate sidebar, indigo-blue accent,
+    # white cards with hairline borders, system font per platform.
+    NAVY = "#10243a"
+    BLUE = "#2563eb"
+    BLUE_DARK = "#1d4ed8"
+    BLUE_LIGHT = "#e6eefc"
+    SIDEBAR_BG = "#f3f6fb"
+    BORDER = "#d7e1ee"
+    MUTED = "#64748b"
+    OK_BG = "#dcf2e3"
+    OK_FG = "#16713c"
+    TODO_BG = "#fdf0d5"
+    TODO_FG = "#8a5a00"
+    FONT = (
+        "Segoe UI" if sys.platform.startswith("win")
+        else "Helvetica" if sys.platform == "darwin"
+        else "DejaVu Sans"
+    )
 
     def rounded_points(x0, y0, x1, y1, r):
         return [
@@ -2488,27 +2712,27 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             if self._kind == "primary":
                 fill = BLUE_DARK if self._hover and self._enabled else BLUE
                 if not self._enabled:
-                    fill = "#8fb8d8"
+                    fill = "#93b4e8"
                 self.create_polygon(pts, smooth=True, fill=fill, outline="")
                 # lighter top whose rounded corners sit inside the body
                 top = rounded_points(3, 3, w - 4, h // 2 + 6, max(r - 3, 4))
-                self.create_polygon(top, smooth=True, fill="#2ea3ee" if self._enabled else "#a9c8df", outline="")
+                self.create_polygon(top, smooth=True, fill="#3b82f6" if self._enabled else "#b6c9e8", outline="")
                 fg = "white"
             elif self._kind == "sidebar":
                 if self._active:
                     fill = BLUE
                     fg = "white"
                 else:
-                    fill = "#dceefb" if not self._hover else "#cfe7fa"
+                    fill = BLUE_LIGHT if not self._hover else "#dbe7fd"
                     fg = NAVY
                 self.create_polygon(pts, smooth=True, fill=fill, outline="")
                 if not self._active:
-                    self.create_polygon(pts, smooth=True, fill="", outline="#bfd9ee", width=1)
+                    self.create_polygon(pts, smooth=True, fill="", outline=BORDER, width=1)
             else:  # secondary, white pill
-                fill = "#f4f9fd" if not self._hover else "#e6f1fa"
+                fill = "#ffffff" if not self._hover else BLUE_LIGHT
                 if not self._enabled:
                     fill = "#eef3f8"
-                self.create_polygon(pts, smooth=True, fill=fill, outline="#bfd9ee", width=2)
+                self.create_polygon(pts, smooth=True, fill=fill, outline=BORDER, width=2)
                 fg = NAVY
             size = {"primary": 16, "sidebar": 11}.get(self._kind, 13)
             x = 20 if self._align == "left" else w // 2
@@ -2556,11 +2780,11 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             splash.configure(bg="#ffffff")
             splash.geometry("560x340")
             tk.Label(
-                splash, text=APP_NAME, bg="#ffffff", fg="#1289dc",
+                splash, text=APP_NAME, bg="#ffffff", fg=BLUE,
                 font=(FONT, 34, "bold"),
             ).pack(expand=True, pady=(110, 2))
             tk.Label(
-                splash, text="By CoCo X Who?", bg="#ffffff", fg="#5b7d99",
+                splash, text="By CoCo X Who?", bg="#ffffff", fg=MUTED,
                 font=(FONT, 15),
             ).pack(pady=(0, 26))
             splash_bar = ttk.Progressbar(
@@ -2568,7 +2792,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             )
             splash_bar.pack(pady=(0, 8))
             splash_status = tk.Label(
-                splash, text="Memuat…", bg="#ffffff", fg="#7fa3c0",
+                splash, text="Memuat…", bg="#ffffff", fg=MUTED,
                 font=(FONT, 11),
             )
             splash_status.pack(pady=(0, 30))
@@ -2604,7 +2828,11 @@ def run_gui(layout: Layout, extra_args=()) -> int:
                 from PIL import Image
 
                 skin = Image.open(io.BytesIO(png)).convert("RGBA")
-                face = skin.crop((8, 8, 16, 16)).resize((size, size), Image.NEAREST)
+                face = skin.crop((8, 8, 16, 16))
+                if skin.size == (64, 64):
+                    # Hat layer front face (40,8)-(48,16) over the base face.
+                    face.alpha_composite(skin.crop((40, 8, 48, 16)))
+                face = face.resize((size, size), Image.NEAREST)
                 buf = io.BytesIO()
                 face.save(buf, "PNG")
                 # tk.PhotoImage(data=...) needs no PIL.ImageTk (split
@@ -2615,7 +2843,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
                 return
             except Exception:
                 pass
-        canvas.create_oval(2, 2, size - 2, size - 2, fill="#1289dc", outline="")
+        canvas.create_oval(2, 2, size - 2, size - 2, fill=BLUE, outline="")
         words = str(name or "").split()
         if len(words) >= 2:
             initials = (words[0][0] + words[1][0]).upper()
@@ -2639,7 +2867,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     # the account page to add/switch accounts; "Keluar" forgets the
     # active account.
     profile_card = tk.Frame(
-        sidebar, bg="#ffffff", highlightthickness=1, highlightbackground="#bfd9ee"
+        sidebar, bg="#ffffff", highlightthickness=1, highlightbackground=BORDER
     )
     profile_card.grid(row=0, column=0, padx=16, pady=(16, 6), sticky="ew")
     profile_card.columnconfigure(1, weight=1)
@@ -2656,7 +2884,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     )
     profile_name_label.pack(anchor="w", fill="x")
     profile_status_label = tk.Label(
-        profile_texts, text="Klik untuk login Ely.by", bg="#ffffff", fg="#7fa3c0",
+        profile_texts, text="Klik untuk login Ely.by", bg="#ffffff", fg=MUTED,
         font=(FONT, 10), anchor="w", wraplength=150,
     )
     profile_status_label.pack(anchor="w", fill="x")
@@ -2725,11 +2953,11 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         font=(FONT, 26, "bold"),
     ).grid(row=2, column=0, pady=(0, 0))
     tk.Label(
-        sidebar, text="Launcher", bg=SIDEBAR_BG, fg="#5b7d99",
+        sidebar, text="Launcher", bg=SIDEBAR_BG, fg=MUTED,
         font=(FONT, 14),
     ).grid(row=3, column=0, pady=(0, 2))
     tk.Label(
-        sidebar, text=f"v{VERSION}", bg=SIDEBAR_BG, fg="#7fa3c0",
+        sidebar, text=f"v{VERSION}", bg=SIDEBAR_BG, fg=MUTED,
         font=(FONT, 10, "bold"),
     ).grid(row=4, column=0, pady=(0, 10))
 
@@ -2944,17 +3172,50 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     ).grid(row=1, column=0, padx=28, sticky="ew")
     tk.Label(
         game_page, text=f"{APP_NAME}  •  {LAUNCHER_NAME} v{VERSION}", bg="#ffffff",
-        fg="#3d7cae", font=(FONT, 14), anchor="w",
+        fg=BLUE_DARK, font=(FONT, 14), anchor="w",
     ).grid(row=2, column=0, padx=28, pady=(2, 10), sticky="ew")
 
     status_label = tk.Label(
-        game_page, text=status_text(layout), bg="#ffffff", fg="#5b7d99",
+        game_page, text=status_text(layout), bg="#ffffff", fg=MUTED,
         font=(FONT, 12), anchor="w",
     )
-    status_label.grid(row=3, column=0, padx=28, pady=(0, 10), sticky="ew")
+    status_label.grid(row=3, column=0, padx=28, pady=(0, 8), sticky="ew")
+
+    # Runtime chips (1.10.8): what is already on this machine for this
+    # OS/arch — green when ready, amber when Install/Play will fetch it.
+    chips_frame = tk.Frame(game_page, bg="#ffffff")
+    chips_frame.grid(row=4, column=0, padx=28, pady=(0, 12), sticky="ew")
+    runtime_chips: dict[str, tk.Label] = {}
+    for key, text in (
+        ("minecraft", f"Minecraft {MINECRAFT_VERSION}"),
+        ("java", f"Java {JAVA_MAJOR} • {platform_label()}"),
+        ("resources", "Resources"),
+    ):
+        chip = tk.Label(
+            chips_frame, text=text, bg=TODO_BG, fg=TODO_FG,
+            font=(FONT, 10, "bold"), padx=10, pady=3,
+        )
+        chip.pack(side="left", padx=(0, 8))
+        runtime_chips[key] = chip
+
+    def refresh_runtime_chips():
+        info = status_dict(layout)
+        state = {
+            "minecraft": (f"Minecraft {info['minecraft_version']}", info["minecraft_ready"]),
+            "java": (f"Java {JAVA_MAJOR} • {info['platform']}", info["java_ready"]),
+            "resources": ("Resources", info["resources_ready"]),
+        }
+        for key, chip in runtime_chips.items():
+            text, ready = state[key]
+            if ready:
+                chip.config(text=f"✓ {text} — Siap", bg=OK_BG, fg=OK_FG)
+            else:
+                chip.config(
+                    text=f"{text} — diunduh otomatis", bg=TODO_BG, fg=TODO_FG
+                )
 
     buttons = tk.Frame(game_page, bg="#ffffff")
-    buttons.grid(row=4, column=0, padx=28, pady=(0, 12), sticky="ew")
+    buttons.grid(row=5, column=0, padx=28, pady=(0, 12), sticky="ew")
     buttons.columnconfigure(0, weight=3)
     buttons.columnconfigure(1, weight=2)
 
@@ -2973,6 +3234,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             main_btn.set_text("↓  Install")
             main_btn.set_enabled(True)
         status_label.config(text=status_text(layout))
+        refresh_runtime_chips()
 
     def set_busy(busy, text=None):
         state["busy"] = busy
@@ -2990,13 +3252,15 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         if state["busy"]:
             return
         if layout.is_installed():
-            if load_session() is None and os.environ.get(ENV_OFFLINE) != "1":
-                choice = ask_login_first()
-                if choice == "login":
-                    show_page("login")
-                    return
-                if choice == "cancel":
-                    return
+            # 1.10.8: no account gate. Play starts immediately — with an
+            # Ely.by session when one is saved, offline when there is
+            # none. No Microsoft (or Ely.by) check stands in the way.
+            if load_session() is None:
+                log_append(
+                    "Tanpa login — main offline langsung. "
+                    "Login Ely.by opsional (Pengaturan → Akun Ely.by) "
+                    "untuk nama/skin premium di server online."
+                )
             _play_async()
         else:
             _install_async()
@@ -3053,29 +3317,29 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     # step + bar + percent). There is deliberately no log panel in the
     # window; detail goes to <install>/logs/launcher.log via write_log.
     overlay = tk.Frame(
-        game_page, bg="#f7fbfe", highlightthickness=1, highlightbackground="#bfd9ee"
+        game_page, bg="#f8fafc", highlightthickness=1, highlightbackground=BORDER
     )
     overlay_title = tk.Label(
-        overlay, text="Memproses…", bg="#f7fbfe", fg=NAVY,
+        overlay, text="Memproses…", bg="#f8fafc", fg=NAVY,
         font=(FONT, 17, "bold"), anchor="w",
     )
     overlay_title.pack(fill="x", padx=22, pady=(18, 2))
     overlay_msg = tk.Label(
-        overlay, text="", bg="#f7fbfe", fg="#5b7d99",
+        overlay, text="", bg="#f8fafc", fg=MUTED,
         font=(FONT, 11), anchor="w", justify="left", wraplength=460,
     )
     overlay_msg.pack(fill="x", padx=22, pady=(0, 12))
     overlay_bar = ttk.Progressbar(overlay, mode="indeterminate", maximum=100)
     overlay_bar.pack(fill="x", padx=22, pady=(0, 4))
     overlay_pct = tk.Label(
-        overlay, text="", bg="#f7fbfe", fg="#3d7cae",
+        overlay, text="", bg="#f8fafc", fg=BLUE_DARK,
         font=(FONT, 11, "bold"), anchor="e",
     )
     overlay_pct.pack(fill="x", padx=22, pady=(0, 4))
     tk.Label(
         overlay,
         text="Tetap di jendela ini — selesai otomatis tanpa perlu klik lagi.\nDetail proses tersimpan di folder install: logs/launcher.log",
-        bg="#f7fbfe", fg="#7fa3c0", font=(FONT, 10), anchor="w", justify="left",
+        bg="#f8fafc", fg=MUTED, font=(FONT, 10), anchor="w", justify="left",
     ).pack(fill="x", padx=22, pady=(0, 18))
 
     def show_overlay(title):
@@ -3107,7 +3371,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         settings_page,
         text="Atur lokasi pemasangan game. Perubahan berlaku setelah disimpan;\n"
              "install lama di lokasi sebelumnya tidak ikut dipindah.",
-        bg="#ffffff", fg="#5b7d99", font=(FONT, 12), anchor="w", justify="left",
+        bg="#ffffff", fg=MUTED, font=(FONT, 12), anchor="w", justify="left",
     ).grid(row=1, column=0, padx=28, pady=(0, 18), sticky="ew")
 
     tk.Label(
@@ -3118,8 +3382,8 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     home_var = tk.StringVar(value=str(layout.home))
     tk.Entry(
         settings_page, textvariable=home_var, font=(FONT, 12),
-        bg="#f2f8fd", fg=NAVY, relief="flat",
-        highlightthickness=1, highlightbackground="#bfd9ee",
+        bg="#f8fafc", fg=NAVY, relief="flat",
+        highlightthickness=1, highlightbackground=BORDER,
     ).grid(row=3, column=0, padx=28, pady=(0, 10), sticky="ew")
 
     settings_buttons = tk.Frame(settings_page, bg="#ffffff")
@@ -3185,11 +3449,11 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             f"Default: /home/<user>/{DEFAULT_INSTALL_DIRNAME}  •  "
             f"Pengaturan tersimpan di: {settings_path()}"
         ),
-        bg="#ffffff", fg="#7fa3c0", font=(FONT, 11), anchor="w", wraplength=820,
+        bg="#ffffff", fg=MUTED, font=(FONT, 11), anchor="w", wraplength=820,
     ).grid(row=5, column=0, padx=28, pady=(0, 20), sticky="ew")
 
     settings_info = tk.Label(
-        settings_page, text="", bg="#f2f8fd", fg="#274b66",
+        settings_page, text="", bg="#f8fafc", fg=NAVY,
         font=(FONT, 12), anchor="w", justify="left", wraplength=820,
     )
     settings_info.grid(row=6, column=0, padx=28, sticky="ew")
@@ -3217,7 +3481,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             f"Versi {LAUNCHER_NAME} saat ini: v{VERSION}\n"
             f"Pembaruan diambil dari rilis terbaru {resolve_update_repo()} di GitHub."
         ),
-        bg="#ffffff", fg="#5b7d99", font=(FONT, 12), anchor="w", justify="left",
+        bg="#ffffff", fg=MUTED, font=(FONT, 12), anchor="w", justify="left",
     ).grid(row=1, column=0, padx=28, pady=(0, 18), sticky="ew")
 
     update_buttons = tk.Frame(update_page, bg="#ffffff")
@@ -3261,7 +3525,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
 
     update_result = tk.Label(
         update_page, text="Belum dicek. Tekan “Cek Pembaruan Sekarang”.",
-        bg="#f2f8fd", fg="#274b66", font=(FONT, 13), anchor="w", justify="left",
+        bg="#f8fafc", fg=NAVY, font=(FONT, 13), anchor="w", justify="left",
         wraplength=820,
     )
     update_result.grid(row=3, column=0, padx=28, sticky="ew")
@@ -3275,11 +3539,11 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         login_page,
         text="Masuk dengan akun Ely.by (CxW X Thyo) agar nama premium dan skin-mu\n"
              "terbawa ke server online. Password tidak pernah dicatat di log.",
-        bg="#ffffff", fg="#5b7d99", font=(FONT, 12), anchor="w", justify="left",
+        bg="#ffffff", fg=MUTED, font=(FONT, 12), anchor="w", justify="left",
     ).grid(row=1, column=0, padx=28, pady=(0, 12), sticky="ew")
 
     login_status = tk.Label(
-        login_page, text="", bg="#f2f8fd", fg="#274b66",
+        login_page, text="", bg="#f8fafc", fg=NAVY,
         font=(FONT, 13, "bold"), anchor="w",
     )
     login_status.grid(row=2, column=0, padx=28, pady=(0, 12), sticky="ew")
@@ -3299,8 +3563,8 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     login_user_var = tk.StringVar()
     tk.Entry(
         login_page, textvariable=login_user_var, font=(FONT, 13),
-        bg="#f2f8fd", fg=NAVY, relief="flat",
-        highlightthickness=1, highlightbackground="#bfd9ee",
+        bg="#f8fafc", fg=NAVY, relief="flat",
+        highlightthickness=1, highlightbackground=BORDER,
     ).grid(row=6, column=0, padx=28, pady=(0, 12), sticky="ew")
 
     tk.Label(
@@ -3310,8 +3574,8 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     login_pass_var = tk.StringVar()
     pass_entry = tk.Entry(
         login_page, textvariable=login_pass_var, font=(FONT, 13), show="●",
-        bg="#f2f8fd", fg=NAVY, relief="flat",
-        highlightthickness=1, highlightbackground="#bfd9ee",
+        bg="#f8fafc", fg=NAVY, relief="flat",
+        highlightthickness=1, highlightbackground=BORDER,
     )
     pass_entry.grid(row=8, column=0, padx=28, pady=(0, 14), sticky="ew")
     pass_entry.bind("<Return>", lambda _e: _login_async())
@@ -3371,7 +3635,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         text="Akun dengan 2FA: gunakan format password:token pada kolom password.\n"
              "Sesi tersimpan aman (0600) di folder config dan diperbarui otomatis\n"
              "saat Play bila tokennya kedaluwarsa.",
-        bg="#ffffff", fg="#7fa3c0", font=(FONT, 11), anchor="w", justify="left",
+        bg="#ffffff", fg=MUTED, font=(FONT, 11), anchor="w", justify="left",
     ).grid(row=10, column=0, padx=28, pady=(0, 10), sticky="ew")
 
     def refresh_accounts_list():
@@ -3383,23 +3647,23 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             tk.Label(
                 accounts_list,
                 text="Belum ada akun Ely.by. Tambah akun di formulir bawah.",
-                bg="#ffffff", fg="#7fa3c0", font=(FONT, 12), anchor="w",
+                bg="#ffffff", fg=MUTED, font=(FONT, 12), anchor="w",
             ).pack(fill="x", pady=(2, 6))
             return
         for account in accounts:
             is_active = active is not None and account.get("uuid") == active.get("uuid")
             row = tk.Frame(
-                accounts_list, bg="#e8f3fb" if is_active else "#ffffff",
-                highlightthickness=1, highlightbackground="#bfd9ee",
+                accounts_list, bg=BLUE_LIGHT if is_active else "#ffffff",
+                highlightthickness=1, highlightbackground=BORDER,
             )
             row.pack(fill="x", pady=(0, 6))
             canvas = tk.Canvas(
                 row, width=36, height=36,
-                bg="#e8f3fb" if is_active else "#ffffff", highlightthickness=0,
+                bg=BLUE_LIGHT if is_active else "#ffffff", highlightthickness=0,
             )
             canvas.pack(side="left", padx=(10, 8), pady=6)
             draw_avatar(canvas, account.get("username", ""), account.get("uuid"), 36)
-            texts = tk.Frame(row, bg="#e8f3fb" if is_active else "#ffffff")
+            texts = tk.Frame(row, bg=BLUE_LIGHT if is_active else "#ffffff")
             texts.pack(side="left", fill="x", expand=True, pady=6)
             tk.Label(
                 texts, text=str(account.get("username", "?")), bg=texts["bg"],
@@ -3407,11 +3671,11 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             ).pack(anchor="w", fill="x")
             tk.Label(
                 texts, text=f"Ely.by • CxW X Thyo • {str(account.get('uuid', ''))[:8]}…",
-                bg=texts["bg"], fg="#7fa3c0", font=(FONT, 10), anchor="w",
+                bg=texts["bg"], fg=MUTED, font=(FONT, 10), anchor="w",
             ).pack(anchor="w", fill="x")
             if is_active:
                 tk.Label(
-                    row, text="AKTIF", bg="#1289dc", fg="white",
+                    row, text="AKTIF", bg=BLUE, fg="white",
                     font=(FONT, 9, "bold"), padx=8, pady=2,
                 ).pack(side="right", padx=(0, 10))
             else:
@@ -3444,7 +3708,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     ).grid(row=0, column=0, padx=28, pady=(18, 2), sticky="ew")
     skins_status_label = tk.Label(
         skins_page, text="Login Ely.by dulu di Pengaturan → Akun Ely.by.",
-        bg="#ffffff", fg="#5b7d99", font=(FONT, 12), anchor="w", wraplength=820,
+        bg="#ffffff", fg=MUTED, font=(FONT, 12), anchor="w", wraplength=820,
     )
     skins_status_label.grid(row=1, column=0, padx=28, pady=(0, 6), sticky="ew")
 
@@ -3457,26 +3721,27 @@ def run_gui(layout: Layout, extra_args=()) -> int:
 
     skins_hint_label = tk.Label(
         skins_page,
-        text="Model 3D: drag kiri = putar, drag kanan = geser, scroll = zoom, klik dua kali = reset tampilan.",
-        bg="#ffffff", fg="#7fa3c0", font=(FONT, 10), anchor="w", wraplength=820,
+        text="Model 3D asli (classic/slim + layer jaket): drag kiri = putar, drag kanan = geser, scroll = zoom, klik dua kali = reset, Putar Otomatis, atau Simpan PNG 3D.",
+        bg="#ffffff", fg=MUTED, font=(FONT, 10), anchor="w", wraplength=820,
     )
     skins_hint_label.grid(row=4, column=0, padx=28, pady=(0, 4), sticky="ew")
 
     skins_cape_label = tk.Label(
-        skins_page, text="", bg="#ffffff", fg="#3d7cae",
+        skins_page, text="", bg="#ffffff", fg=BLUE_DARK,
         font=(FONT, 11), anchor="w", wraplength=820,
     )
     skins_cape_label.grid(row=5, column=0, padx=28, pady=(0, 6), sticky="ew")
 
     skins_btn_row = tk.Frame(skins_page, bg="#ffffff")
     skins_btn_row.grid(row=6, column=0, padx=28, pady=(0, 10), sticky="ew")
-    for col in range(3):
+    for col in range(4):
         skins_btn_row.columnconfigure(col, weight=1)
 
     skins_state = {"view": "front", "uuid": None, "skin": None, "cape_web": None,
-                   "fetching": None,
+                   "fetching": None, "slim": False,
                    "yaw": -0.42, "pitch": 0.10, "pan": [0.0, 0.0], "zoom": 1.0,
-                   "anim_on": False, "anim": "diam", "anim_t": 0.0, "anim_after": None}
+                   "anim_on": False, "anim": "diam", "anim_t": 0.0, "anim_after": None,
+                   "spin": False}
     SKINS_DEFAULT_VIEW = (-0.42, 0.10, (0.0, 0.0), 1.0)
 
     def _custom_cape_bytes():
@@ -3491,7 +3756,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             skins_canvas.create_text(
                 w // 2, h // 2,
                 text="Belum ada akun Ely.by — login dulu untuk melihat skin-mu.",
-                fill="#5b7d99", font=(FONT, 13), anchor="center",
+                fill=MUTED, font=(FONT, 13), anchor="center",
             )
             return
         effective_cape = skins_state["cape_web"] or _custom_cape_bytes()
@@ -3504,12 +3769,15 @@ def run_gui(layout: Layout, extra_args=()) -> int:
                     skins_state["skin"], effective_cape,
                     yaw=skins_state["yaw"], pitch=skins_state["pitch"],
                     pan=tuple(skins_state["pan"]), zoom=skins_state["zoom"],
-                    pose=pose, width=w, height=h)
+                    pose=pose, width=w, height=h,
+                    slim=bool(skins_state.get("slim")))
             except Exception:
                 img = None
             if img is None:  # flat fallback if anything in 3D failed
                 img = render_skin_preview(
-                    skins_state["skin"], effective_cape, back=skins_state["view"] == "back")
+                    skins_state["skin"], effective_cape,
+                    back=skins_state["view"] == "back",
+                    slim=bool(skins_state.get("slim")))
         if img is None:
             try:
                 import PIL  # noqa: F401
@@ -3519,7 +3787,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
                 text = "Skin belum terambil dari Ely.by — cek koneksi, lalu buka tab Skins lagi."
             skins_canvas.create_text(
                 w // 2, h // 2, text=text,
-                fill="#5b7d99", font=(FONT, 13), anchor="center",
+                fill=MUTED, font=(FONT, 13), anchor="center",
             )
             return
         try:
@@ -3532,7 +3800,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         except Exception:
             skins_canvas.create_text(
                 w // 2, h // 2, text="Preview 3D tidak bisa digambar di layar ini.",
-                fill="#5b7d99", font=(FONT, 13), anchor="center",
+                fill=MUTED, font=(FONT, 13), anchor="center",
             )
 
     def _refresh_skins_cape_label():
@@ -3551,7 +3819,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     def refresh_skins():
         account = load_session()
         if account is None:
-            skins_state.update({"uuid": None, "skin": None, "cape_web": None})
+            skins_state.update({"uuid": None, "skin": None, "cape_web": None, "slim": False})
             skins_status_label.config(
                 text="Login Ely.by dulu di Pengaturan → Akun Ely.by untuk melihat skin 3D-mu. "
                      "Custom cape tetap bisa dipasang untuk main offline.")
@@ -3559,8 +3827,10 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             draw_skins_preview()
             return
         uuid = str(account["uuid"])
+        model = "slim/Alex" if skins_state.get("slim") else "classic/Steve"
         skins_status_label.config(
-            text=f"Skin {account.get('username', '?')} (Ely.by) — ganti skin harus dari website Ely.by.")
+            text=f"Skin {account.get('username', '?')} (Ely.by • model {model}) "
+                 "— ganti skin harus dari website Ely.by.")
         _refresh_skins_cape_label()
         if skins_state["uuid"] == uuid and skins_state["skin"]:
             draw_skins_preview()
@@ -3575,14 +3845,16 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         threading.Thread(target=_fetch_skin, daemon=True).start()
         draw_skins_preview()
 
+    _VIEW_YAWS = {"front": 0.0, "back": 3.14159, "left": -1.5708, "right": 1.5708}
+
     def _set_skins_view(view):
         skins_state["view"] = view
-        if view == "back":
-            skins_state["yaw"], skins_state["pitch"] = 3.14159, 0.08
-        else:
-            skins_state["yaw"], skins_state["pitch"] = 0.0, 0.08
+        skins_state["yaw"] = _VIEW_YAWS.get(view, 0.0)
+        skins_state["pitch"] = 0.08
         view_front_btn.set_active(view == "front")
         view_back_btn.set_active(view == "back")
+        view_left_btn.set_active(view == "left")
+        view_right_btn.set_active(view == "right")
         draw_skins_preview()
 
     def _reset_skins_view():
@@ -3593,23 +3865,40 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         skins_state["view"] = "front"
         view_front_btn.set_active(False)
         view_back_btn.set_active(False)
+        view_left_btn.set_active(False)
+        view_right_btn.set_active(False)
         draw_skins_preview()
 
     def _anim_tick():
-        if not skins_state["anim_on"]:
+        if not skins_state["anim_on"] and not skins_state.get("spin"):
             skins_state["anim_after"] = None
             return
-        skins_state["anim_t"] = (skins_state["anim_t"] + 0.05) % 3600
+        if skins_state["anim_on"]:
+            skins_state["anim_t"] = (skins_state["anim_t"] + 0.05) % 3600
+        if skins_state.get("spin"):
+            skins_state["yaw"] = (skins_state["yaw"] + 0.045) % (2 * 3.141592653589793)
         draw_skins_preview()
         skins_state["anim_after"] = skins_page.after(50, _anim_tick)
+
+    def _ensure_anim_loop():
+        if skins_state["anim_after"] is None:
+            skins_state["anim_after"] = skins_page.after(50, _anim_tick)
+
+    def _set_spin(on):
+        skins_state["spin"] = on
+        spin_btn.set_text("⟳ Putar: Aktif" if on else "⟳ Putar Otomatis")
+        spin_btn.set_active(on)
+        if on:
+            _ensure_anim_loop()
+        draw_skins_preview()
 
     def _set_anim_on(on):
         skins_state["anim_on"] = on
         anim_toggle_btn.set_text("⏸ Gerakan: Aktif" if on else "▶ Gerakan")
         anim_toggle_btn.set_active(on)
-        if on and skins_state["anim_after"] is None:
-            skins_state["anim_after"] = skins_page.after(50, _anim_tick)
-        elif not on and skins_state["anim_after"] is not None:
+        if on:
+            _ensure_anim_loop()
+        elif not skins_state.get("spin") and skins_state["anim_after"] is not None:
             try:
                 skins_page.after_cancel(skins_state["anim_after"])
             except Exception:
@@ -3621,12 +3910,22 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         skins_view_row, "Depan", command=lambda: _set_skins_view("front"),
         kind="sidebar", align="center")
     view_front_btn.pack(side="left", padx=(0, 8))
-    view_front_btn.configure(width=100, height=34)
+    view_front_btn.configure(width=84, height=34)
     view_back_btn = RoundedButton(
         skins_view_row, "Belakang", command=lambda: _set_skins_view("back"),
         kind="sidebar", align="center")
     view_back_btn.pack(side="left", padx=(0, 8))
-    view_back_btn.configure(width=110, height=34)
+    view_back_btn.configure(width=96, height=34)
+    view_left_btn = RoundedButton(
+        skins_view_row, "Kiri", command=lambda: _set_skins_view("left"),
+        kind="sidebar", align="center")
+    view_left_btn.pack(side="left", padx=(0, 8))
+    view_left_btn.configure(width=72, height=34)
+    view_right_btn = RoundedButton(
+        skins_view_row, "Kanan", command=lambda: _set_skins_view("right"),
+        kind="sidebar", align="center")
+    view_right_btn.pack(side="left", padx=(0, 8))
+    view_right_btn.configure(width=72, height=34)
 
     anim_var = tk.StringVar(value=SKIN_ANIMATIONS["diam"])
     anim_labels = {label: key for key, label in SKIN_ANIMATIONS.items()}
@@ -3638,14 +3937,20 @@ def run_gui(layout: Layout, extra_args=()) -> int:
 
     anim_menu = tk.OptionMenu(
         skins_view_row, anim_var, *SKIN_ANIMATIONS.values(), command=_on_anim_picked)
-    anim_menu.configure(font=(FONT, 11), width=16)
+    anim_menu.configure(font=(FONT, 11), width=13)
     anim_menu.pack(side="left", padx=(0, 8))
     anim_toggle_btn = RoundedButton(
         skins_view_row, "▶ Gerakan",
         command=lambda: _set_anim_on(not skins_state["anim_on"]),
         kind="sidebar", align="center")
-    anim_toggle_btn.pack(side="left")
-    anim_toggle_btn.configure(width=150, height=34)
+    anim_toggle_btn.pack(side="left", padx=(0, 8))
+    anim_toggle_btn.configure(width=118, height=34)
+    spin_btn = RoundedButton(
+        skins_view_row, "⟳ Putar Otomatis",
+        command=lambda: _set_spin(not skins_state.get("spin")),
+        kind="sidebar", align="center")
+    spin_btn.pack(side="left")
+    spin_btn.configure(width=150, height=34)
 
     # Mouse orbit controls on the 3D canvas: left-drag rotates,
     # right/middle-drag pans, wheel zooms, double-click resets.
@@ -3666,6 +3971,8 @@ def run_gui(layout: Layout, extra_args=()) -> int:
             skins_state["pitch"] = max(-1.45, min(1.45, skins_state["pitch"] + dy * 0.01))
             view_front_btn.set_active(False)
             view_back_btn.set_active(False)
+            view_left_btn.set_active(False)
+            view_right_btn.set_active(False)
         else:
             return
         draw_skins_preview()
@@ -3727,8 +4034,39 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         draw_skins_preview()
         log_append("Custom cape lokal dihapus.")
 
+    def _export_skin_png():
+        if not skins_state.get("skin"):
+            messagebox.showinfo(
+                LAUNCHER_NAME,
+                "Skin belum terambil dari Ely.by — login dulu / cek koneksi, lalu coba lagi.",
+                parent=root,
+            )
+            return
+        picked = filedialog.asksaveasfilename(
+            parent=root, title="Simpan preview skin 3D (PNG)",
+            defaultextension=".png",
+            initialfile="skin-3d.png",
+            filetypes=[("Gambar PNG", "*.png")],
+        )
+        if not picked:
+            return
+        pose = (_animation_pose(skins_state["anim"], skins_state["anim_t"])
+                if skins_state["anim_on"] else None)
+        img = render_skin_3d(
+            skins_state["skin"], skins_state["cape_web"] or _custom_cape_bytes(),
+            yaw=skins_state["yaw"], pitch=skins_state["pitch"],
+            pan=tuple(skins_state["pan"]), zoom=skins_state["zoom"],
+            pose=pose, width=1120, height=800,
+            slim=bool(skins_state.get("slim")))
+        if img is None:
+            messagebox.showerror(
+                APP_NAME, "Preview 3D tidak bisa digambar (butuh Pillow).", parent=root)
+            return
+        img.save(picked, "PNG")
+        log_append(f"Preview skin 3D disimpan: {picked}")
+
     skins_web_btn = RoundedButton(
-        skins_btn_row, "Buka Ely.by — ganti skin di web",
+        skins_btn_row, "Buka Ely.by (ganti skin)",
         command=_open_ely_web, kind="secondary")
     skins_web_btn.grid(row=0, column=0, padx=(0, 10), sticky="ew")
     skins_web_btn.configure(height=44)
@@ -3738,10 +4076,15 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     cape_pick_btn.grid(row=0, column=1, padx=(0, 10), sticky="ew")
     cape_pick_btn.configure(height=44)
     cape_remove_btn = RoundedButton(
-        skins_btn_row, "Hapus Custom Cape",
+        skins_btn_row, "Hapus Cape",
         command=_remove_custom_cape, kind="secondary")
-    cape_remove_btn.grid(row=0, column=2, sticky="ew")
+    cape_remove_btn.grid(row=0, column=2, padx=(0, 10), sticky="ew")
     cape_remove_btn.configure(height=44)
+    skin_export_btn = RoundedButton(
+        skins_btn_row, "Simpan PNG 3D…",
+        command=_export_skin_png, kind="secondary")
+    skin_export_btn.grid(row=0, column=3, sticky="ew")
+    skin_export_btn.configure(height=44)
     skins_canvas.bind("<Configure>", lambda _e: draw_skins_preview())
 
     def refresh_login_labels():
@@ -3776,47 +4119,6 @@ def run_gui(layout: Layout, extra_args=()) -> int:
                 avatar_state["uuid"] = None
                 draw_avatar(profile_avatar, "", None, 44)
         refresh_skins()
-
-    def ask_login_first():
-        """Modal choice shown by Play when there is no Ely.by session."""
-        result = {"value": "cancel"}
-        dlg = tk.Toplevel(root)
-        dlg.title(LAUNCHER_NAME)
-        dlg.configure(bg="#ffffff")
-        dlg.resizable(False, False)
-        tk.Label(
-            dlg, text="Login Ely.by dulu?", bg="#ffffff", fg=NAVY,
-            font=(FONT, 18, "bold"),
-        ).pack(padx=28, pady=(22, 6), anchor="w")
-        tk.Label(
-            dlg,
-            text="Main online butuh sesi Ely.by CxW X Thyo.\nKamu juga bisa langsung main offline tanpa login.",
-            bg="#ffffff", fg="#5b7d99", font=(FONT, 12), anchor="w", justify="left",
-        ).pack(padx=28, pady=(0, 18), anchor="w")
-        row = tk.Frame(dlg, bg="#ffffff")
-        row.pack(padx=28, pady=(0, 22), fill="x")
-
-        def choose(value):
-            result["value"] = value
-            dlg.destroy()
-
-        for label, value, kind in (
-            ("Login Ely.by", "login", "primary"),
-            ("Main Offline", "offline", "secondary"),
-            ("Batal", "cancel", "secondary"),
-        ):
-            btn = RoundedButton(row, label, command=lambda v=value: choose(v), kind=kind)
-            btn.pack(side="left", fill="x", expand=True, padx=(0 if label == "Login Ely.by" else 6, 0))
-            btn.configure(height=46, width=150)
-        dlg.update_idletasks()
-        dlg.geometry(
-            f"+{root.winfo_rootx() + max(0, (root.winfo_width() - dlg.winfo_reqwidth()) // 2)}"
-            f"+{root.winfo_rooty() + max(0, (root.winfo_height() - dlg.winfo_reqheight()) // 2)}"
-        )
-        dlg.transient(root)
-        dlg.grab_set()
-        dlg.wait_window()
-        return result["value"]
 
     refresh_login_labels()
 
@@ -3896,6 +4198,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
                     skins_state["uuid"] = skin_uuid
                     skins_state["skin"] = textures.get("skin")
                     skins_state["cape_web"] = textures.get("cape")
+                    skins_state["slim"] = bool(textures.get("slim"))
                     if textures.get("skin"):
                         avatar_png_cache[skin_uuid] = textures["skin"]
                         draw_avatar(profile_avatar, str(active_now.get("username", "")),
