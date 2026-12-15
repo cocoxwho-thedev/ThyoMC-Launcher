@@ -165,10 +165,10 @@ pub fn start<G>(
     // The machine's power state, on its own thread at 1 Hz and never in the frame loop: the
     // window's tick says in the log what changed, and the graphics page says what the OS is
     // reporting about the machine (its energy saver, or a CPU held below full speed;
-    // `cxw_x_thyo_system::power`, docs/graphics.md). A dedicated server has no window and no page,
+    // `cxw_x_thyo::power`, docs/graphics.md). A dedicated server has no window and no page,
     // so it doesn't start the thread.
     if side == "client" {
-        cxw_x_thyo_system::power::start();
+        cxw_x_thyo::power::start();
     }
     // Mods' startup bars and lines (`RegistrationContext::progress`), before they register.
     game::startup_progress::install(side == "server");

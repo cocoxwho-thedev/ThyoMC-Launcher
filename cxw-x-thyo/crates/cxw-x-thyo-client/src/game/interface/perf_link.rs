@@ -156,7 +156,7 @@ impl Game<'_> {
                 self.send_perf(&Request::Start(Wanted::from(options)));
                 self.profile.server_joined = true;
             }
-            Err(Unsent::NotCxwRust) => self.warn_server(WarningCode::ServerNotCxwRust),
+            Err(Unsent::NotCxwRust) => self.warn_server(WarningCode::ServerNotCxwXThyo),
             Err(_) => {}
         }
     }

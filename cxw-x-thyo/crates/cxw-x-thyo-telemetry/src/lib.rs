@@ -22,7 +22,7 @@ pub mod server_status;
 /// The machine's probes, from the platform (`cxw-x-thyo`). Kept at this path for the
 /// launcher and the benchmark.
 pub use cxw_x_thyo_platform::system;
-/// Takes private text out before it leaves (`cxw_x_thyo_system::scrub`). Kept at this path for the
+/// Takes private text out before it leaves (`cxw_x_thyo::scrub`). Kept at this path for the
 /// launcher.
 pub use cxw_x_thyo_platform::system::scrub;
 #[cfg(feature = "upload")]

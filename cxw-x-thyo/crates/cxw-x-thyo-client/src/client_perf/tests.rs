@@ -998,7 +998,7 @@ fn a_refused_server_request_is_a_warning_at_its_time_in_the_client_side() {
     );
     begin(&mut perf, 2.0, &scratch.0, &no_samples());
     run(&mut perf, 2, 3, 60, 16.0);
-    assert!(perf.warn(3.0, WarningCode::ServerNotCxwRust));
+    assert!(perf.warn(3.0, WarningCode::ServerNotCxwXThyo));
     run(&mut perf, 3, 5, 60, 16.0);
     assert!(perf.warn(5.0, WarningCode::ServerAlreadyRunning));
     assert!(perf.stop(5.0, R::Normal));
@@ -1013,7 +1013,7 @@ fn a_refused_server_request_is_a_warning_at_its_time_in_the_client_side() {
     assert_eq!(
         seen,
         [
-            (Side::Client, 1.0, WarningCode::ServerNotCxwRust),
+            (Side::Client, 1.0, WarningCode::ServerNotCxwXThyo),
             (Side::Client, 3.0, WarningCode::ServerAlreadyRunning),
         ]
     );

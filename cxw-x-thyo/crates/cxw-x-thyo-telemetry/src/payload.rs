@@ -183,7 +183,7 @@ pub struct System {
 }
 
 impl System {
-    /// This machine, without the GPU and the screen (`cxw_x_thyo_system::Machine`). `home` is the
+    /// This machine, without the GPU and the screen (`cxw_x_thyo::Machine`). `home` is the
     /// game folder, for the kind of drive it is on.
     pub fn detect_in(home: Option<&std::path::Path>) -> Self {
         let m = crate::system::Machine::detect_in(home);

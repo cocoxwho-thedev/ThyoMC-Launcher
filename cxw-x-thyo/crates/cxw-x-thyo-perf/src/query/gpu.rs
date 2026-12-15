@@ -261,7 +261,7 @@ fn pass_rows(view: &View, gpu: &GpuPasses, series: &Series) -> Vec<GpuPassRow> {
 
 fn source_order(source: GpuSource) -> u8 {
     match source {
-        GpuSource::CxwRust => 0,
+        GpuSource::CxwXThyo => 0,
         GpuSource::ShaderPack => 1,
         GpuSource::Unspecified => 2,
     }
@@ -284,7 +284,7 @@ pub(crate) fn rows_of(view: &View, sides: &[cxw_x_thyo_perf_format::v1::Side]) -
 
 /// The CxW X Thyo timer's frame totals, the CPU frame times beside them, and which bounds the frames.
 fn summary_row(view: &View, sides: &[Side]) -> GpuSummaryRow {
-    let gpu_frame = ms_stats(&Series::of(view, sides, GpuSource::CxwRust).totals);
+    let gpu_frame = ms_stats(&Series::of(view, sides, GpuSource::CxwXThyo).totals);
     let cpu: Vec<f64> = view
         .capture
         .gpu_frames

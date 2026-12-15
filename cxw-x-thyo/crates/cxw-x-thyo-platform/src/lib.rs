@@ -9,7 +9,7 @@
 
 /// The machine the game runs on (`cxw-x-thyo`): OS, CPU, memory, drive, power, GPU maker and
 /// memory.
-pub use cxw_x_thyo_system as system;
+pub use cxw_x_thyo as system;
 
 /// The benchmark report format and its hardware probes (`cxw-x-thyo-bench`).
 pub use cxw_x_thyo_bench as bench;

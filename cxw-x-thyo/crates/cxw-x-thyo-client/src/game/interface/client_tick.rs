@@ -1,7 +1,7 @@
 //! The window-only lead of `Game::tick`.
 use super::{Game, Screen};
 use cxw_x_thyo_client::Result;
-use cxw_x_thyo_system::power::{self, Source, Thermal};
+use cxw_x_thyo::power::{self, Source, Thermal};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The power changes already said in the log. The sampler counts them; this file prints one line
@@ -12,7 +12,7 @@ impl Game<'_> {
     pub(super) fn tick_client_lead(&mut self) -> Result<()> {
         // The machine's power state, on the window's own tick and never in the frame loop: the
         // sampler read the OS on its thread, so this is one lock of its snapshot and a copy of it
-        // (`cxw_x_thyo_system::power`).
+        // (`cxw_x_thyo::power`).
         say_power_change();
         self.tick_debug_keys()?;
         self.tick_debug_charts();

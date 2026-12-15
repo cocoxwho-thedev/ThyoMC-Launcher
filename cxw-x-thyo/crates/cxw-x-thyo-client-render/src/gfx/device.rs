@@ -76,7 +76,7 @@ impl wgpu::rwh::HasDisplayHandle for WindowDisplay {
 }
 /// The backends to open a device on, each tried in turn until one gives a
 /// device. `api` is the player's choice (`GraphicsApi::with_env` applied);
-/// `os` is `std::env::consts::OS`; `arch` the machine's (`cxw_x_thyo_system::machine_arch`), not the
+/// `os` is `std::env::consts::OS`; `arch` the machine's (`cxw_x_thyo::machine_arch`), not the
 /// build's; `wgpu_backend`: whether `WGPU_BACKEND` is set, which picks the backends itself.
 /// Auto tries DirectX 12 first on Windows ARM64, the x64 build emulated there included,
 /// then Vulkan, based on the device losses seen there (#7513). Other
@@ -171,7 +171,7 @@ pub(crate) fn describe_adapter(adapter: &wgpu::Adapter) {
     );
     *ADAPTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Adapter {
         name: info.name.clone(),
-        vendor: cxw_x_thyo_system::gpu_vendor(&info.name, info.vendor).to_owned(),
+        vendor: cxw_x_thyo::gpu_vendor(&info.name, info.vendor).to_owned(),
         kind: gpu_kind(&format!("{:?}", info.device_type)).to_owned(),
         driver: format!("{} {}", info.driver, info.driver_info)
             .trim()
@@ -339,7 +339,7 @@ async fn open_device_search(
         api.with_env(),
         std::env::consts::OS,
         // The machine's: the x64 build emulated on a Windows ARM64 PC has its GPU too (#7513).
-        cxw_x_thyo_system::machine_arch(),
+        cxw_x_thyo::machine_arch(),
         wgpu_backend,
     );
     let mut first = None;

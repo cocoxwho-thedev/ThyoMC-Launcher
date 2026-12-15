@@ -20,7 +20,7 @@ use super::input_trace::{InputOrigin, TraceEvent, TraceKind};
 use super::{Game, Screen};
 use cxw_x_thyo_client::{Result, gamepad::Button, keybinds, text::Text, title::world_management};
 use cxw_x_thyo_core::geometry::Vec3;
-use cxw_x_thyo_system::scrub::Scrubber;
+use cxw_x_thyo::scrub::Scrubber;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{

@@ -38,10 +38,10 @@ const OS_ENERGY_SAVER: &str = "cxw.graphics.os_energy_saver";
 const OS_THERMAL_LIMIT: &str = "cxw.graphics.os_thermal_limit";
 
 /// What the OS reports about this machine right now, as the key of the warning the Performance page
-/// shows, or `None` while it reports nothing (`cxw_x_thyo_system::power`). The thermal limit wins when
+/// shows, or `None` while it reports nothing (`cxw_x_thyo::power`). The thermal limit wins when
 /// both are on: it is the one that costs frames.
 fn os_limit() -> Option<&'static str> {
-    let sample = cxw_x_thyo_system::power::sample();
+    let sample = cxw_x_thyo::power::sample();
     if !sample.limited() {
         return None;
     }

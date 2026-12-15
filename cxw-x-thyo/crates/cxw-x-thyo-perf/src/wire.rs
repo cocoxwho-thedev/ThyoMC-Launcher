@@ -444,7 +444,7 @@ vocab! {
     /// A warning's code, spelled as the proto names it.
     WarningCodeName {
         Unspecified = "WARNING_CODE_UNSPECIFIED",
-        ServerNotCxwRust = "WARNING_CODE_SERVER_NOT_CXW_X_THYO",
+        ServerNotCxwXThyo = "WARNING_CODE_SERVER_NOT_CXW_X_THYO",
         ServerDenied = "WARNING_CODE_SERVER_DENIED",
         ServerAlreadyRunning = "WARNING_CODE_SERVER_ALREADY_RUNNING",
         ServerPartIncomplete = "WARNING_CODE_SERVER_PART_INCOMPLETE",
@@ -455,7 +455,7 @@ vocab! {
 mirror!(
     WarningCodeName <- WarningCode {
         Unspecified,
-        ServerNotCxwRust,
+        ServerNotCxwXThyo,
         ServerDenied,
         ServerAlreadyRunning,
         ServerPartIncomplete,
@@ -497,11 +497,11 @@ mirror!(GpuFragmentUnitName <- GpuFragmentUnit { Unspecified, Pixel, Quad });
 vocab! {
     GpuSourceName {
         Unspecified = "unspecified",
-        CxwRust = "cxw_x_thyo",
+        CxwXThyo = "cxw_x_thyo",
         ShaderPack = "shader_pack",
     }
 }
-mirror!(GpuSourceName <- GpuSource { Unspecified, CxwRust, ShaderPack });
+mirror!(GpuSourceName <- GpuSource { Unspecified, CxwXThyo, ShaderPack });
 
 vocab! {
     GpuPassSplitName {

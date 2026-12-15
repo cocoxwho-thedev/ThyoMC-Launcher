@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
-use cxw_x_thyo_system::{command_output, machine_arch};
+use cxw_x_thyo::{command_output, machine_arch};
 
 static REPORTED: AtomicBool = AtomicBool::new(false);
 
@@ -350,7 +350,7 @@ pub(crate) fn operating_system() -> String {
     } else if cfg!(target_os = "macos") {
         command_output("sw_vers", &["-productVersion"]).map(|v| format!("macOS {v}"))
     } else if cfg!(windows) {
-        cxw_x_thyo_system::windows_version()
+        cxw_x_thyo::windows_version()
     } else {
         None
     };
@@ -365,11 +365,11 @@ pub(crate) fn operating_system() -> String {
 pub fn cpu() -> String {
     let threads = cxw_x_thyo_threads::available_parallelism().map_or(0, |n| n.get());
     let name = if cfg!(target_os = "linux") {
-        read("/proc/cpuinfo").and_then(|t| cxw_x_thyo_system::linux_cpu_name(&t))
+        read("/proc/cpuinfo").and_then(|t| cxw_x_thyo::linux_cpu_name(&t))
     } else if cfg!(target_os = "macos") {
         command_output("sysctl", &["-n", "machdep.cpu.brand_string"])
     } else if cfg!(windows) {
-        cxw_x_thyo_system::windows_cpu()
+        cxw_x_thyo::windows_cpu()
     } else {
         std::env::var("PROCESSOR_IDENTIFIER").ok()
     };

@@ -20,7 +20,7 @@ const RESIDENT: &str = "process.resident_mb";
 pub fn warning_text(w: &Warning) -> String {
     let arg = |i: usize| w.args.get(i).copied().unwrap_or(0.0);
     match w.code() {
-        WarningCode::ServerNotCxwRust => {
+        WarningCode::ServerNotCxwXThyo => {
             "the connected server does not run CxW X Thyo, so only the client side was captured".into()
         }
         WarningCode::ServerDenied => {
