@@ -3,8 +3,10 @@ name: Build and auto-release ThyoMC Launcher
 # Push to main (or a v* tag, or manual dispatch) builds every package
 # and then automatically publishes the GitHub Release for the version in
 # cxw-x-thyo-launcher/launcher.py: the tag (v<VERSION>) is created when
-# missing, release notes are generated from the commits, and the .deb /
-# portable .zip (Linux) and .app .zip (macOS) assets are attached.
+# missing, release notes are generated from the commits, and the native
+# assets are attached — Linux .deb (+ portable .zip), Windows setup
+# .exe installer (+ portable .zip), macOS .dmg holding the .app
+# (+ the .app .zip).
 # Re-running with the same version updates the release assets in place.
 
 on:
@@ -43,7 +45,9 @@ jobs:
           # from the vendored cxw-x-thyo/ game source in this repo), so
           # Install works straight from the package and Play runs the
           # real game under the CxW X Thyo brand. Linux: .deb + portable
-          # .zip. macOS (Intel x86_64 + Apple Silicon arm64): .app in .zip.
+          # .zip. Windows: setup .exe installer + portable .zip. macOS
+          # (Intel x86_64 + Apple Silicon arm64): .dmg + .zip, both
+          # holding ThyoMC Launcher.app.
           - runner: ubuntu-24.04
             os: linux
             arch: amd64
@@ -92,6 +96,31 @@ jobs:
           test -s "target/release/$PREP"
           test -s research-lock.json
           test -d mods/cxw-x-thyo/src/test/java/dev/cxwxthyo/parity
+      # The Windows setup .exe is an Inno Setup installer; the hosted
+      # images ship Inno Setup 6, and build_packages.py also finds it
+      # under Program Files — install via Chocolatey only when neither
+      # is present, so the .exe leg never silently ships zip-only.
+      - name: Ensure Inno Setup (Windows setup .exe)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $found = Get-Command ISCC -ErrorAction SilentlyContinue
+          $paths = @("$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          if (-not $found -and -not ($paths | Where-Object { Test-Path $_ })) {
+            choco install innosetup -y --no-progress
+          }
+          $found = Get-Command ISCC -ErrorAction SilentlyContinue
+          if ($found) { $found.Source } else { $paths | Where-Object { Test-Path $_ } }
+      # Pillow sizes the Windows .ico installer icon (the macOS step
+      # below covers the .icns). Optional: make_ico falls back to the
+      # raw logo.png, so never fail the job over it.
+      - name: Install Pillow (Windows installer icon)
+        if: matrix.os == 'windows'
+        shell: bash
+        run: |
+          PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
+          "$PY" -m pip install --quiet pillow \
+            || echo "::warning::Pillow unavailable; installer icon uses the raw logo.png"
       - name: Install Pillow (full .icns icon sizes from logo.png)
         if: matrix.os == 'macos'
         shell: bash
@@ -123,6 +152,13 @@ jobs:
           # files into one test call and fails — run 49090977615).
           test -z "$(find dist-assets -type f -size 0 -print)"
           test "$(find dist-assets -name "*${{ matrix.arch }}*" -type f | wc -l | tr -d ' ')" -ge 1
+          # The native format per OS must be there: Linux .deb,
+          # Windows setup .exe, macOS .dmg (holding the .app).
+          case "${{ matrix.os }}" in
+            linux) test -n "$(find dist-assets -maxdepth 1 -name '*.deb' -print -quit)" ;;
+            windows) test -n "$(find dist-assets -maxdepth 1 -name '*setup.exe' -print -quit)" ;;
+            macos) test -n "$(find dist-assets -maxdepth 1 -name '*.dmg' -print -quit)" ;;
+          esac
       - name: Upload packages
         uses: actions/upload-artifact@v5
         with:

@@ -1,9 +1,9 @@
-# ThyoMC Launcher v1.11.0 — CxW X Thyo
+# ThyoMC Launcher v1.12.0 — CxW X Thyo
 
 **ThyoMC Launcher** adalah launcher Python (Tkinter) untuk Linux **amd64/arm64**,
 macOS **Intel x86_64 / Apple Silicon arm64 (M1, M2, dst.)**, dan Windows
 **x64 / ARM64** yang memainkan **Minecraft: Rust Edition** dengan branding penuh
-**CxW X Thyo**. UI 1.11.0: bersih (sidebar slate lembut, aksen biru indigo,
+**CxW X Thyo**. UI 1.12.0: bersih (sidebar slate lembut, aksen biru indigo,
 chip status Minecraft/Java/Resources per OS-arsitektur), font sistem tiap platform.
 
 Dibuka dengan **loading screen** putih — teks biru **CxW X Thyo** di tengah,
@@ -43,12 +43,15 @@ Setiap push ke `main` (dan tag `v*`) membangun semua paket lalu **otomatis membu
 GitHub Release** untuk versi di `launcher.py`: tag `v<VERSION>` dibuat bila belum ada,
 release note digenerate dari commit, dan aset berikut terlampir:
 
-- Linux: `cxw-x-thyo-launcher_1.11.0_<arch>.deb` dan portable
-  `cxw-x-thyo-launcher-1.11.0-linux-<arch>.zip` (`unzip`, lalu `./cxw-x-thyo-launcher.sh`)
-- macOS: `cxw-x-thyo-launcher-1.11.0-macos-<arch>.zip` berisi **ThyoMC Launcher.app**
-  (ikon dari logo.png; butuh `brew install python-tk python3-pil`, app tidak
-  ditandatangani — pertama kali klik kanan → Open)
-- Windows: `cxw-x-thyo-launcher-1.11.0-windows-<arch>.zip` portable
+- Linux: `cxw-x-thyo-launcher_1.12.0_<arch>.deb` dan portable
+  `cxw-x-thyo-launcher-1.12.0-linux-<arch>.zip` (`unzip`, lalu `./cxw-x-thyo-launcher.sh`)
+- macOS: `cxw-x-thyo-launcher-1.12.0-macos-<arch>.dmg` (dan `.zip`) berisi
+  **ThyoMC Launcher.app** (ikon dari logo.png; butuh
+  `brew install python-tk python3-pil`, app tidak ditandatangani —
+  pertama kali klik kanan → Open)
+- Windows: `cxw-x-thyo-launcher-1.12.0-windows-<arch>-setup.exe` installer
+  (per-pengguna, pintasan Start/Desktop + uninstaller; butuh Python 3 +
+  Tkinter) dan portable `cxw-x-thyo-launcher-1.12.0-windows-<arch>.zip`
   (`ThyoMC-Launcher.bat`; butuh Python 3 + Tkinter — installer python.org
   menyertakan Tkinter, plus `pip install pillow` bila ada)
 

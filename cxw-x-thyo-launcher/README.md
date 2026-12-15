@@ -1,4 +1,4 @@
-# ThyoMC Launcher v1.11.0 — CxW X Thyo
+# ThyoMC Launcher v1.12.0 — CxW X Thyo
 
 Launcher (Python/Tkinter) bernama **ThyoMC Launcher** untuk **Minecraft: Rust Edition**
 yang full-branded **CxW X Thyo**, untuk Linux (amd64/arm64), macOS (Intel/Apple
@@ -33,13 +33,13 @@ sub-navbar sendiri:
     `/home/<user>/com.cocoxwho.thyomc`). Pilihan disimpan di
     `~/.config/cxw-x-thyo/settings.json` (Windows: `%APPDATA%\CxW X Thyo\settings.json`).
   - **Cek Pembaruan** — memeriksa rilis terbaru `cocoxwho-thedev/ThyoMC-Launcher`
-    di GitHub dan memberi tahu bila ada versi lebih baru dari v1.11.0.
+    di GitHub dan memberi tahu bila ada versi lebih baru dari v1.12.0.
   - **Akun Ely.by** — pengelola multi-akun: daftar akun tersimpan dengan avatar
     dan nama, **Pakai** untuk mengganti akun aktif, **Logout** per akun, dan
     formulir **Tambah Akun** (dukung format 2FA `password:token`). Sesi disimpan
     owner-only (0600) dan di-refresh otomatis saat Play; token diteruskan ke game
     lewat session file sekali-pakai (`user_type: elyby`) — persis format yang
-    dibaca game. **Play tidak pernah meminta login apa pun** (1.11.0): tanpa
+    dibaca game. **Play tidak pernah meminta login apa pun** (1.12.0): tanpa
     sesi Ely.by game langsung main offline; login hanya opsional untuk
     nama/skin premium di server online. Headless: `--login-ely` / `--logout` / `--whoami`.
 
@@ -55,7 +55,7 @@ tengah, **By CoCo X Who?** di bawahnya, dan progress bar.
 ### Dari paket `.deb` (amd64 / arm64)
 
 ```sh
-sudo apt install ./cxw-x-thyo-launcher_1.11.0_amd64.deb   # atau _arm64.deb
+sudo apt install ./cxw-x-thyo-launcher_1.12.0_amd64.deb   # atau _arm64.deb
 ```
 
 Lalu buka **ThyoMC Launcher** dari menu aplikasi. Paket memasang launcher di
@@ -64,8 +64,8 @@ Lalu buka **ThyoMC Launcher** dari menu aplikasi. Paket memasang launcher di
 ### Portable `.zip` (amd64 / arm64)
 
 ```sh
-unzip cxw-x-thyo-launcher-1.11.0-linux-amd64.zip
-cd cxw-x-thyo-launcher-1.11.0-linux-amd64
+unzip cxw-x-thyo-launcher-1.12.0-linux-amd64.zip
+cd cxw-x-thyo-launcher-1.12.0-linux-amd64
 sudo apt install python3 python3-tk python3-pil   # sesuaikan dengan distro-mu
 ./cxw-x-thyo-launcher.sh
 ./install-desktop.sh                              # opsional: pintasan menu aplikasi
@@ -73,11 +73,13 @@ sudo apt install python3 python3-tk python3-pil   # sesuaikan dengan distro-mu
 
 ### macOS (Intel x86_64 dan Apple Silicon arm64)
 
-Paket `cxw-x-thyo-launcher-1.11.0-macos-<arch>.zip` berisi **ThyoMC Launcher.app**
-(ikonnya digenerate dari `wallp/logo.png` menjadi `.icns`) plus layout portable biasa:
+Paket `cxw-x-thyo-launcher-1.12.0-macos-<arch>.dmg` (dan `.zip`) berisi
+**ThyoMC Launcher.app** (ikonnya digenerate dari `wallp/logo.png` menjadi
+`.icns`, di `.zip` plus layout portable biasa). Buka `.dmg`-nya lalu seret
+**ThyoMC Launcher.app** ke Applications, atau:
 
 ```sh
-unzip cxw-x-thyo-launcher-1.11.0-macos-arm64.zip   # atau -x86_64 untuk Intel
+unzip cxw-x-thyo-launcher-1.12.0-macos-arm64.zip   # atau -x86_64 untuk Intel
 brew install python-tk python3-pil
 open "ThyoMC Launcher.app"        # atau jalankan ./cxw-x-thyo-launcher.sh
 ```
@@ -87,10 +89,14 @@ sekali (atau `xattr -dr com.apple.quarantine "ThyoMC Launcher.app"`).
 
 ### Windows (x64 / ARM64)
 
-Paket `cxw-x-thyo-launcher-1.11.0-windows-<arch>.zip` berisi `launcher.py`,
-`ThyoMC-Launcher.bat`, `assets/` (logo + banner), README, dan binary game
-Windows (`game/cxw-x-thyo.exe`) bila dibangun. Ekstrak zip, klik dua kali
-`ThyoMC-Launcher.bat`. Butuh Python 3 dengan Tkinter (installer python.org
+Installer `cxw-x-thyo-launcher-1.12.0-windows-<arch>-setup.exe` memasang
+launcher per-pengguna (tanpa admin) ke
+`%LOCALAPPDATA%\Programs\ThyoMC Launcher` dengan pintasan menu Start,
+pintasan desktop opsional, ikon, dan uninstaller. Atau pakai paket
+portable `cxw-x-thyo-launcher-1.12.0-windows-<arch>.zip` yang berisi
+`launcher.py`, `ThyoMC-Launcher.bat`, `assets/` (logo + banner), README,
+dan binary game Windows (`game/cxw-x-thyo.exe`) bila dibangun: ekstrak
+zip, klik dua kali `ThyoMC-Launcher.bat`. Butuh Python 3 dengan Tkinter (installer python.org
 menyertakan Tkinter; aktifkan opsi tcl/tk) dan Pillow bila ada
 (`pip install pillow`). Binary game di Windows bernama `.exe`
 (`cxw-x-thyo.exe` / `cxw-x-thyo-prepare.exe`) — dari paket rilis, dari
@@ -105,6 +111,15 @@ python3 cxw-x-thyo-launcher/launcher.py
 
 ## Install & Play
 
+- **“Ruang disk penuh” / `No space left on device` saat Install**: itu
+  berarti drive tempat lokasi install berada (default
+  `%USERPROFILE%\com.cocoxwho.thyomc` di Windows, `~/com.cocoxwho.thyomc`
+  di Linux/macOS) kehabisan ruang saat file runtime ditulis — bukan
+  masalah koneksi. Kosongkan ruang di drive tersebut, atau pindah
+  **Lokasi install** di Pengaturan ke drive/folder lain yang masih
+  kosong, lalu coba Install lagi. Mulai dari versi ini launcher
+  memeriksa sisa ruang sebelum mengunduh dan menampilkan pesan yang
+  benar; file yang sudah terunduh dan terverifikasi dipakai ulang.
 - **Install** memasang game ke lokasi install (default
   `/home/<user>/com.cocoxwho.thyomc`, bisa diubah di Pengaturan; `game/`, `minecraft/`,
   `runtime/`, `resources/`, `instance/` untuk saves/options, `state.json`), lalu
@@ -158,7 +173,7 @@ python3 launcher.py --check                     # JSON: installed? tombol Instal
 python3 launcher.py --install                   # install tanpa jendela
 python3 launcher.py --play -- --creative        # argumen setelah -- diteruskan ke game
 python3 launcher.py --print-launch-command      # JSON perintah Play, tanpa menjalankan
-python3 launcher.py --version                   # ThyoMC Launcher 1.11.0
+python3 launcher.py --version                   # ThyoMC Launcher 1.12.0
 python3 launcher.py --check-update              # JSON info rilis terbaru di GitHub
 python3 launcher.py --login-ely --username NAME # login Ely.by (password disembunyikan)
 python3 launcher.py --whoami                    # status login Ely.by (JSON, tanpa token)

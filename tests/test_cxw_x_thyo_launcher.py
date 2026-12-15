@@ -695,6 +695,43 @@ class RuntimeDownloadTest(unittest.TestCase):
             launcher.ensure_minecraft(self.layout, fetcher=fetcher)
         self.assertIn("SHA-1", str(ctx.exception))
 
+    def test_download_many_reports_disk_full_not_network(self):
+        dest = self.layout.minecraft_dir / "libraries" / "lwjgl-vulkan.jar"
+
+        def fetcher(url):
+            raise OSError(28, "No space left on device")
+
+        item = {"url": "https://example.invalid/lwjgl-vulkan.jar", "dest": dest,
+                "size": 1, "label": "org.lwjgl:lwjgl-vulkan:3.4.3"}
+        with self.assertRaises(RuntimeError) as ctx:
+            launcher._download_many([item], "Minecraft 26.3", lambda n: None,
+                                    fetcher=fetcher)
+        message = str(ctx.exception)
+        self.assertIn("ruang disk penuh", message.lower())
+        self.assertNotIn("Periksa koneksi", message)
+        self.assertTrue(launcher._is_no_space_error(OSError(28, "x")))
+
+    def test_download_many_preflight_fails_before_fetching_when_disk_would_fill(self):
+        dest = self.layout.minecraft_dir / "libraries" / "big.jar"
+        calls = []
+
+        def fetcher(url):
+            calls.append(url)
+            return b"data"
+
+        item = {"url": "https://example.invalid/big.jar", "dest": dest,
+                "size": 10 * 1024 * 1024, "label": "big.jar"}
+        original = launcher._free_space
+        launcher._free_space = lambda path: 1
+        try:
+            with self.assertRaises(RuntimeError) as ctx:
+                launcher._download_many([item], "Minecraft 26.3", lambda n: None,
+                                        fetcher=fetcher)
+        finally:
+            launcher._free_space = original
+        self.assertEqual(calls, [])
+        self.assertIn("Ruang disk tidak cukup", str(ctx.exception))
+
     def test_parse_java_major(self):
         self.assertEqual(launcher.parse_java_major('openjdk version "25.0.1" 2025-10-21'), 25)
         self.assertEqual(launcher.parse_java_major("javac 25.0.1"), 25)

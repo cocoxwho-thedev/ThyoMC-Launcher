@@ -75,6 +75,7 @@ saved in the settings file (``CXW_X_THYO_CONFIG`` overrides its path).
 from __future__ import annotations
 
 import argparse
+import errno
 import getpass
 import hashlib
 import io
@@ -100,7 +101,7 @@ from pathlib import Path
 APP_NAME = "CxW X Thyo"
 LAUNCHER_NAME = "ThyoMC Launcher"
 GAME_TITLE = "Minecraft: Rust Edition"
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 # The launcher's GitHub home: Cek Update reads its latest release. The
 # game itself is CxW X Thyo underneath ThyoMC Launcher's name.
 DEFAULT_UPDATE_REPO = "cocoxwho-thedev/ThyoMC-Launcher"
@@ -1706,6 +1707,85 @@ def _sha_ok(path: Path, sha1: str | None) -> bool:
     return bool(sha1) and path.is_file() and _file_digest(path, "sha1") == sha1
 
 
+def _format_space(count: int) -> str:
+    value = float(count)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if value < 1024 or unit == "TiB":
+            return f"{int(value)} B" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{int(count)} B"  # unreachable
+
+
+def _existing_ancestor(path: Path) -> Path:
+    """The closest existing ancestor of ``path`` (itself when it exists)."""
+    candidate = Path(path)
+    while not candidate.exists():
+        if candidate.parent == candidate:
+            break
+        candidate = candidate.parent
+    return candidate
+
+
+def _free_space(path: Path) -> int | None:
+    try:
+        return shutil.disk_usage(_existing_ancestor(path)).free
+    except OSError:
+        return None
+
+
+def _is_no_space_error(exc: BaseException) -> bool:
+    """True when ``exc`` (or anything it was raised from) is a full disk."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError) and (
+            current.errno == errno.ENOSPC
+            or getattr(current, "winerror", None) in (28, 112)
+        ):
+            return True
+        text = str(current).lower()
+        if (
+            "no space left" in text
+            or "[errno 28]" in text
+            or "not enough space on the disk" in text
+            or "ruang disk penuh" in text
+            or "ruang disk tidak cukup" in text
+        ):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _no_space_message(where: Path, needed: int | None = None) -> str:
+    anchor = _existing_ancestor(where)
+    free = _free_space(where)
+    detail = ""
+    if free is not None:
+        detail = f" (sisa ruang di {anchor}: {_format_space(free)}"
+        detail += f", butuh sekitar {_format_space(needed)}" if needed else ""
+        detail += ")"
+    return (
+        f"Ruang disk penuh di {anchor}{detail}. Kosongkan ruang di drive itu, "
+        "atau pindah Lokasi install di Pengaturan ke folder/drive lain yang masih "
+        "kosong, lalu coba Install lagi — file yang sudah terunduh dan "
+        "terverifikasi akan dipakai ulang, tidak diunduh dari awal."
+    )
+
+
+def _check_free_space(dest: Path, needed: int, what: str) -> None:
+    """Fail fast with a disk-full message when ``dest`` cannot hold ``needed``."""
+    if needed <= 0:
+        return
+    free = _free_space(dest)
+    if free is not None and free < needed:
+        raise RuntimeError(
+            f"Ruang disk tidak cukup untuk {what} (butuh sekitar "
+            f"{_format_space(needed)}, tersisa {_format_space(free)} di "
+            f"{_existing_ancestor(dest)}). {_no_space_message(dest)}"
+        )
+
+
 def load_lock(layout: Layout | None = None, start: Path | None = None) -> dict:
     """The game's pins (research-lock.json), with built-in fallbacks.
 
@@ -1799,6 +1879,14 @@ def _download_file(url, dest: Path, *, sha1=None, sha256=None, on_bytes=_noop,
         if sha256 and _file_digest(tmp, "sha256") != sha256:
             raise RuntimeError(f"SHA-256 tidak cocok untuk {dest.name} (file rusak/tidak asli)")
         os.replace(tmp, dest)
+    except OSError as exc:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if _is_no_space_error(exc):
+            raise RuntimeError(_no_space_message(dest)) from exc
+        raise
     except Exception:
         try:
             tmp.unlink(missing_ok=True)
@@ -1812,7 +1900,25 @@ def _download_many(items: list[dict], label: str, on_bytes, fetcher=None) -> Non
     """Download verified item dicts {url, dest, sha1, sha256, label} in parallel."""
     if not items:
         return
-    errors: list[str] = []
+    # Fail fast when the install drive cannot even hold everything still
+    # missing, instead of filling the disk halfway through the parallel
+    # downloads and blaming the network for it (the reported failure was
+    # "[Errno 28] No space left on device" on a library file).
+    needed = 0
+    for item in items:
+        dest = Path(item["dest"])
+        if item.get("sha1") and _sha_ok(dest, str(item["sha1"])):
+            continue
+        if (
+            item.get("sha256")
+            and dest.is_file()
+            and _file_digest(dest, "sha256") == item["sha256"]
+        ):
+            continue
+        needed += int(item.get("size") or 0)
+    _check_free_space(Path(items[0]["dest"]), needed, f"mengunduh {label}")
+
+    errors: list[tuple[str, Exception]] = []
 
     def task(item):
         return _download_file(
@@ -1827,11 +1933,17 @@ def _download_many(items: list[dict], label: str, on_bytes, fetcher=None) -> Non
             try:
                 fut.result()
             except Exception as exc:  # reported together below
-                errors.append(f"{item.get('label', item['dest'])}: {exc}")
+                errors.append((f"{item.get('label', item['dest'])}: {exc}", exc))
     if errors:
+        lines = [text for text, _exc in errors[:5]]
+        if any(_is_no_space_error(exc) for _text, exc in errors):
+            raise RuntimeError(
+                f"Unduhan {label} gagal ({len(errors)} file) karena ruang disk penuh:\n"
+                + "\n".join(lines)
+            )
         raise RuntimeError(
             f"Unduhan {label} gagal ({len(errors)} file). Periksa koneksi internetmu:\n"
-            + "\n".join(errors[:5])
+            + "\n".join(lines)
         )
 
 
@@ -2232,6 +2344,7 @@ def ensure_java(layout: Layout, log=_noop, progress=_noop, *, fetcher=None, json
             "Sambungkan internet agar JDK bisa diunduh, atau set " + ENV_JAVA_HOME + "."
         )
     direct_url = os.environ.get(ENV_JAVA_URL)
+    expected_size = 0
     if direct_url:
         url = direct_url
         sha256 = os.environ.get(ENV_JAVA_SHA256) or None
@@ -2262,11 +2375,24 @@ def ensure_java(layout: Layout, log=_noop, progress=_noop, *, fetcher=None, json
             release = data[0]
             package = release["binaries"][0]["package"]
             url, sha256, name = package["link"], package.get("checksum"), package["name"]
+            expected_size = int(package.get("size") or 0)
             release_name = release.get("release_name") or name
         except (KeyError, IndexError, TypeError) as exc:
             raise RuntimeError(f"Respons Adoptium tidak dikenal: {exc}") from exc
     downloads = layout.home / "runtime" / "downloads"
     archive = downloads / name
+    # The archive stays in downloads/ and the extracted JDK beside it, so
+    # the peak need is roughly 3x the archive size (skipped when the
+    # Adoptium payload carries no size, e.g. a direct ENV_JAVA_URL).
+    archive_cached = bool(
+        sha256 and archive.is_file() and _file_digest(archive, "sha256") == sha256
+    )
+    if expected_size and not archive_cached:
+        _check_free_space(
+            archive,
+            expected_size * 3,
+            f"mengunduh dan mengekstrak JDK {release_name}",
+        )
     log(f"Mengunduh {name} ({release_name})…")
     on_bytes, _done = _byte_counter(0, progress, 0.0, 0.0)
     if fetcher is not None:
@@ -2285,7 +2411,12 @@ def ensure_java(layout: Layout, log=_noop, progress=_noop, *, fetcher=None, json
     extracted = layout.home / "runtime" / "extracted"
     if extracted.exists():
         shutil.rmtree(extracted)
-    jdk_home = _extract_jdk(archive, extracted)
+    try:
+        jdk_home = _extract_jdk(archive, extracted)
+    except OSError as exc:
+        if _is_no_space_error(exc):
+            raise RuntimeError(_no_space_message(layout.home)) from exc
+        raise
     if home.exists():
         shutil.rmtree(home)
     shutil.move(str(jdk_home), str(home))
@@ -2635,7 +2766,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
-    # 1.11.0 clean redesign: soft slate sidebar, indigo-blue accent,
+    # 1.12.0 clean redesign: soft slate sidebar, indigo-blue accent,
     # white cards with hairline borders, system font per platform.
     NAVY = "#10243a"
     BLUE = "#2563eb"
@@ -3181,7 +3312,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     )
     status_label.grid(row=3, column=0, padx=28, pady=(0, 8), sticky="ew")
 
-    # Runtime chips (1.11.0): what is already on this machine for this
+    # Runtime chips (1.12.0): what is already on this machine for this
     # OS/arch — green when ready, amber when Install/Play will fetch it.
     chips_frame = tk.Frame(game_page, bg="#ffffff")
     chips_frame.grid(row=4, column=0, padx=28, pady=(0, 12), sticky="ew")
@@ -3252,7 +3383,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         if state["busy"]:
             return
         if layout.is_installed():
-            # 1.11.0: no account gate. Play starts immediately — with an
+            # 1.12.0: no account gate. Play starts immediately — with an
             # Ely.by session when one is saved, offline when there is
             # none. No Microsoft (or Ely.by) check stands in the way.
             if load_session() is None:
@@ -3274,7 +3405,10 @@ def run_gui(layout: Layout, extra_args=()) -> int:
                 install_all(layout, log=log, progress=progress)
                 events.append(("done", lambda: log_append("Siap — sekarang tekan Play.")))
             except Exception as exc:
-                events.append(("error", f"Install gagal.\n\n{exc}"))
+                message = str(exc)
+                if _is_no_space_error(exc) and "ruang disk" not in message.lower():
+                    message += "\n\n" + _no_space_message(layout.home)
+                events.append(("error", f"Install gagal.\n\n{message}"))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -4266,7 +4400,10 @@ def _headless_install(layout: Layout) -> int:
     try:
         install_all(layout, log=print, progress=lambda f: None)
     except Exception as exc:
-        print(f"Install gagal:\n{exc}", file=sys.stderr)
+        message = str(exc)
+        if _is_no_space_error(exc) and "ruang disk" not in message.lower():
+            message += "\n\n" + _no_space_message(layout.home)
+        print(f"Install gagal:\n{message}", file=sys.stderr)
         return 1
     print(json.dumps(status_dict(layout), ensure_ascii=False))
     return 0

@@ -1,22 +1,28 @@
 #!/usr/bin/env python3
-"""Build the packages for ThyoMC Launcher v1.11.0 (CxW X Thyo).
+"""Build the packages for ThyoMC Launcher v1.12.0 (CxW X Thyo).
 
 Outputs, per architecture (Linux ``amd64``/``arm64``, macOS ``x86_64``/``arm64``,
 Windows ``x86_64``/``arm64``):
 
-* Windows: ``cxw-x-thyo-launcher-1.11.0-windows-<arch>.zip`` — portable
-  bundle (``launcher.py``, ``ThyoMC-Launcher.bat``, assets, optional
+* Windows: ``cxw-x-thyo-launcher-1.12.0-windows-<arch>-setup.exe`` — the
+  Inno Setup installer (per-user install under
+  ``%LOCALAPPDATA%\\Programs\\ThyoMC Launcher`` with Start-menu/desktop
+  shortcuts and an uninstaller; needs ISCC on the build machine), plus
+  ``cxw-x-thyo-launcher-1.12.0-windows-<arch>.zip`` — portable bundle
+  (``launcher.py``, ``ThyoMC-Launcher.bat``, assets, optional
   ``game/cxw-x-thyo.exe``); run the ``.bat`` (needs Python 3 + Tkinter).
-* macOS: ``cxw-x-thyo-launcher-1.11.0-macos-<arch>.zip`` containing
+* macOS: ``cxw-x-thyo-launcher-1.12.0-macos-<arch>.dmg`` containing
+  ``ThyoMC Launcher.app`` (built with ``hdiutil`` on a Mac host), plus
+  ``cxw-x-thyo-launcher-1.12.0-macos-<arch>.zip`` containing the same
   ``ThyoMC Launcher.app`` (Info.plist, a wrapper that finds a Tk-capable
-  python3, ``AppIcon.icns`` generated from ``wallp/logo.png``) plus the
+  python3, ``AppIcon.icns`` generated from ``wallp/logo.png``) and the
   plain portable layout at the tar root.
-* ``cxw-x-thyo-launcher_1.11.0_<arch>.deb`` — a real Debian package,
+* ``cxw-x-thyo-launcher_1.12.0_<arch>.deb`` — a real Debian package,
   written with the standard library only (``ar`` + tar.gz members), so
   it builds on any host with a plain ``python3``. Layout:
   ``/usr/lib/cxw-x-thyo/`` (launcher, assets, optional game binary),
   ``/usr/bin/cxw-x-thyo-launcher``, the desktop entry and the icon.
-* ``cxw-x-thyo-launcher-1.11.0-linux-<arch>.zip`` — the portable
+* ``cxw-x-thyo-launcher-1.12.0-linux-<arch>.zip`` — the portable
   bundle: extract anywhere and run ``./cxw-x-thyo-launcher.sh``.
 
 Pass ``--game-bin`` (and optionally ``--prepare-bin``) pointing at a
@@ -40,14 +46,18 @@ import argparse
 import gzip
 import hashlib
 import io
+import os
+import shutil
 import struct
+import subprocess
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path
 
 APP_ID = "cxw-x-thyo"
 PACKAGE = "cxw-x-thyo-launcher"
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 ARCHES = ("amd64", "arm64")  # Linux (.deb) naming
 MAC_ARCHES = ("x86_64", "arm64")  # macOS naming: Intel + Apple Silicon
 WINDOWS_ARCHES = ("x86_64", "arm64")  # Windows naming: x64 + ARM64
@@ -163,6 +173,42 @@ def make_icns(png_bytes: bytes) -> bytes:
         chunks = [chunk(b"ic10", png_bytes)]
     body = b"".join(chunks)
     return b"icns" + struct.pack(">I", len(body) + 8) + body
+
+
+def make_ico(png_bytes: bytes) -> bytes:
+    """A Windows .ico from logo.png (PNG-compressed entries, 256px down to 16px).
+
+    With Pillow each size is a real resized PNG; without it the source
+    PNG is embedded as the single 256 entry (Windows scales it), so the
+    installer icon is never missing.
+    """
+    entries: list[tuple[int, bytes]] = []
+    try:
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(png_bytes)).convert("RGBA")
+        for size in (256, 128, 64, 32, 16):
+            buf = io.BytesIO()
+            img.resize((size, size), Image.LANCZOS).save(buf, format="PNG")
+            entries.append((size, buf.getvalue()))
+    except Exception:
+        entries = [(256, png_bytes)]
+    out = io.BytesIO()
+    out.write(struct.pack("<HHH", 0, 1, len(entries)))
+    offset = 6 + 16 * len(entries)
+    blobs = []
+    for size, data in entries:
+        side = 0 if size >= 256 else size
+        out.write(
+            struct.pack(
+                "<BBBBHHII", side, side, 0, 0, 1, 32, len(data), offset
+            )
+        )
+        blobs.append(data)
+        offset += len(data)
+    for data in blobs:
+        out.write(data)
+    return out.getvalue()
 
 
 def _tar_bytes(files: dict[str, tuple[bytes, int]]) -> bytes:
@@ -339,7 +385,10 @@ ThyoMC Launcher {VERSION} — CxW X Thyo: Minecraft: Rust Edition (macOS)
 ====================================================================
 
 Buka aplikasi:
-  Seret "ThyoMC Launcher.app" ke folder Applications, lalu buka dua kali klik.
+  Dari .dmg: buka file .dmg-nya, lalu seret "ThyoMC Launcher.app" ke
+  folder Applications (atau jalankan langsung dari dalam .dmg).
+  Dari .zip: ekstrak, lalu seret "ThyoMC Launcher.app" ke folder
+  Applications dan buka dua kali klik.
   Bila macOS memblokir app tak bertanda tangan: klik kanan > Open,
   atau jalankan:  xattr -dr com.apple.quarantine "ThyoMC Launcher.app"
 
@@ -468,9 +517,14 @@ ThyoMC Launcher {VERSION} — CxW X Thyo: Minecraft: Rust Edition (Windows)
 =========================================================================
 
 Buka launcher:
-  Klik dua kali ThyoMC-Launcher.bat (butuh Python 3 dengan Tkinter;
-  python.org installer menyertakan Tkinter — centang "tcl/tk" saat install,
-  plus Pillow bila ada:  pip install pillow).
+  Bila memakai installer setup .exe, buka "ThyoMC Launcher" dari menu
+  Start atau pintasan desktop yang dibuat installer. Installer ini
+  per-pengguna (tanpa admin) dan memasang ke
+  %LOCALAPPDATA%\\Programs\\ThyoMC Launcher.
+
+  Portable .zip: klik dua kali ThyoMC-Launcher.bat (butuh Python 3
+  dengan Tkinter; python.org installer menyertakan Tkinter — centang
+  "tcl/tk" saat install, plus Pillow bila ada:  pip install pillow).
 
 Cara pakai:
   Tombol utama Install -> berubah jadi Play setelah terpasang. Install
@@ -513,6 +567,156 @@ def gather_windows_files(
     return tar_files
 
 
+def _find_inno_compiler() -> Path | None:
+    """ISCC.exe from PATH (Chocolatey shim) or Inno Setup's install folders."""
+    for name in ("ISCC", "iscc"):
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    candidates: list[Path] = []
+    for env in ("ProgramFiles(x86)", "ProgramFiles", "ProgramW6432"):
+        base = os.environ.get(env)
+        if base:
+            candidates.append(Path(base) / "Inno Setup 6" / "ISCC.exe")
+    candidates.append(Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"))
+    candidates.append(Path(r"C:\Program Files\Inno Setup 6\ISCC.exe"))
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _windows_setup_script(stage: Path, out_dir: Path, arch: str, icon: Path) -> str:
+    stage_posix = stage.as_posix()
+    lines = [
+        "; ThyoMC Launcher Windows installer, generated by build_packages.py.",
+        f'#define MyAppName "ThyoMC Launcher"',
+        f'#define MyAppVersion "{VERSION}"',
+        f'#define MyAppPublisher "CoCo X Who?"',
+        f'#define MyAppURL "https://github.com/cocoxwho-thedev/ThyoMC-Launcher"',
+        "[Setup]",
+        "AppId={{8F3A2C41-6D5E-4B07-9A12-3C4D5E6F7A8B}",
+        "AppName={#MyAppName}",
+        "AppVersion={#MyAppVersion}",
+        "AppPublisher={#MyAppPublisher}",
+        "AppPublisherURL={#MyAppURL}",
+        "AppSupportURL={#MyAppURL}",
+        "DefaultDirName={localappdata}\\Programs\\ThyoMC Launcher",
+        "DefaultGroupName=ThyoMC Launcher",
+        "DisableProgramGroupPage=yes",
+        "PrivilegesRequired=lowest",
+        f"OutputDir={out_dir.as_posix()}",
+        f"OutputBaseFilename={PACKAGE}-{VERSION}-windows-{arch}-setup",
+        "Compression=lzma2",
+        "SolidCompression=yes",
+        "WizardStyle=modern",
+        "UninstallDisplayName=ThyoMC Launcher",
+        f"SetupIconFile={icon.as_posix()}",
+        "[Tasks]",
+        'Name: "desktopicon"; Description: "Buat pintasan di Desktop"; GroupDescription: "Pintasan:"',
+        "[Files]",
+        f'Source: "{stage_posix}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs',
+        "[Icons]",
+        'Name: "{group}\\ThyoMC Launcher"; Filename: "{app}\\ThyoMC-Launcher.bat"; WorkingDir: "{app}"; IconFilename: "{app}\\ThyoMC-Launcher.ico"',
+        'Name: "{autodesktop}\\ThyoMC Launcher"; Filename: "{app}\\ThyoMC-Launcher.bat"; WorkingDir: "{app}"; IconFilename: "{app}\\ThyoMC-Launcher.ico"; Tasks: desktopicon',
+        'Name: "{group}\\Uninstall ThyoMC Launcher"; Filename: "{uninstallexe}"',
+        "[Run]",
+        'Filename: "{app}\\ThyoMC-Launcher.bat"; Description: "Jalankan ThyoMC Launcher"; Flags: postinstall nowait skipifsilent',
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def build_windows_installer(arch: str, files: dict[str, tuple[bytes, int]], out: Path) -> Path | None:
+    """The Windows setup .exe via Inno Setup (ISCC), or None when unavailable.
+
+    Per-user install (no admin) into %LOCALAPPDATA%\\Programs, so the
+    folder stays writable for the launcher's own companion files; the
+    game data itself installs to %USERPROFILE%\\com.cocoxwho.thyomc as
+    with the portable zip.
+    """
+    iscc = _find_inno_compiler()
+    if iscc is None:
+        print(
+            "::warning::Inno Setup (ISCC) not found — skipping the Windows "
+            "setup .exe; the portable .zip is still built.",
+            flush=True,
+        )
+        return None
+    root = f"{PACKAGE}-{VERSION}-windows-{arch}"
+    with tempfile.TemporaryDirectory(prefix="thyomc-win-installer-") as tmp:
+        stage = Path(tmp) / "stage"
+        logo: bytes | None = None
+        for name, (data, _mode) in files.items():
+            rel = name[len(root) + 1:] if name.startswith(root + "/") else name
+            if rel == "assets/logo.png":
+                logo = data
+            dest = stage / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        icon = stage / "ThyoMC-Launcher.ico"
+        icon.write_bytes(make_ico(logo or b""))
+        script = Path(tmp) / "ThyoMC-Launcher.iss"
+        script.write_text(_windows_setup_script(stage, out.parent, arch, icon), encoding="utf-8")
+        subprocess.run([str(iscc), str(script)], check=True)
+    if not out.is_file() or out.stat().st_size == 0:
+        raise SystemExit(f"Inno Setup selesai tetapi {out} tidak dibuat")
+    return out
+
+
+def build_macos_dmg(arch: str, files: dict[str, tuple[bytes, int]], out: Path) -> Path | None:
+    """The macOS .dmg holding ThyoMC Launcher.app, via hdiutil (Mac hosts only).
+
+    The staging folder deliberately holds only the .app (plus README) —
+    no Applications symlink, which hdiutil could dereference into a
+    copy of the whole Applications folder.
+    """
+    hdiutil = shutil.which("hdiutil")
+    if hdiutil is None:
+        print(
+            "::warning::hdiutil not found — skipping the macOS .dmg; "
+            "the .app .zip is still built.",
+            flush=True,
+        )
+        return None
+    root = f"{PACKAGE}-{VERSION}-macos-{arch}"
+    app_prefix = f"{root}/ThyoMC Launcher.app/"
+    with tempfile.TemporaryDirectory(prefix="thyomc-macos-dmg-") as tmp:
+        stage = Path(tmp) / "ThyoMC Launcher.dmg-root"
+        stage.mkdir(parents=True)
+        for name, (data, mode) in sorted(files.items()):
+            if name.startswith(app_prefix):
+                dest = stage / name[len(root) + 1:]
+            elif name == f"{root}/README.txt":
+                dest = stage / "README.txt"
+            else:
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            try:
+                dest.chmod(mode)
+            except OSError:
+                pass
+        subprocess.run(
+            [
+                hdiutil,
+                "create",
+                "-volname",
+                "ThyoMC Launcher",
+                "-srcfolder",
+                str(stage),
+                "-ov",
+                "-format",
+                "UDIZ",
+                str(out),
+            ],
+            check=True,
+        )
+    if not out.is_file() or out.stat().st_size == 0:
+        raise SystemExit(f"hdiutil selesai tetapi {out} tidak dibuat")
+    return out
+
+
 def build_all(arches, game_bin, prepare_bin, out_dir: Path, os_name: str = "linux") -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     built: list[Path] = []
@@ -521,11 +725,23 @@ def build_all(arches, game_bin, prepare_bin, out_dir: Path, os_name: str = "linu
             mac_files = gather_macos_files(arch, game_bin, prepare_bin)
             bundle = out_dir / f"{PACKAGE}-{VERSION}-macos-{arch}.zip"
             built.append(build_zip(arch, mac_files, bundle))
+            dmg = build_macos_dmg(
+                arch, mac_files, out_dir / f"{PACKAGE}-{VERSION}-macos-{arch}.dmg"
+            )
+            if dmg is not None:
+                built.append(dmg)
             continue
         if os_name == "windows":
             win_files = gather_windows_files(arch, game_bin, prepare_bin)
             bundle = out_dir / f"{PACKAGE}-{VERSION}-windows-{arch}.zip"
             built.append(build_zip(arch, win_files, bundle))
+            setup_exe = build_windows_installer(
+                arch,
+                win_files,
+                out_dir / f"{PACKAGE}-{VERSION}-windows-{arch}-setup.exe",
+            )
+            if setup_exe is not None:
+                built.append(setup_exe)
             continue
         deb_files, tar_files = gather_files(arch, game_bin, prepare_bin)
         deb = out_dir / f"{PACKAGE}_{VERSION}_{arch}.deb"
