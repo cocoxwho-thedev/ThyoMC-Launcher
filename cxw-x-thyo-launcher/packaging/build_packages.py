@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Build the packages for ThyoMC Launcher v1.10.8 (CxW X Thyo).
+"""Build the packages for ThyoMC Launcher v1.11.0 (CxW X Thyo).
 
 Outputs, per architecture (Linux ``amd64``/``arm64``, macOS ``x86_64``/``arm64``,
 Windows ``x86_64``/``arm64``):
 
-* Windows: ``cxw-x-thyo-launcher-1.10.8-windows-<arch>.zip`` — portable
+* Windows: ``cxw-x-thyo-launcher-1.11.0-windows-<arch>.zip`` — portable
   bundle (``launcher.py``, ``ThyoMC-Launcher.bat``, assets, optional
   ``game/cxw-x-thyo.exe``); run the ``.bat`` (needs Python 3 + Tkinter).
-* macOS: ``cxw-x-thyo-launcher-1.10.8-macos-<arch>.zip`` containing
+* macOS: ``cxw-x-thyo-launcher-1.11.0-macos-<arch>.zip`` containing
   ``ThyoMC Launcher.app`` (Info.plist, a wrapper that finds a Tk-capable
   python3, ``AppIcon.icns`` generated from ``wallp/logo.png``) plus the
   plain portable layout at the tar root.
-* ``cxw-x-thyo-launcher_1.10.8_<arch>.deb`` — a real Debian package,
+* ``cxw-x-thyo-launcher_1.11.0_<arch>.deb`` — a real Debian package,
   written with the standard library only (``ar`` + tar.gz members), so
   it builds on any host with a plain ``python3``. Layout:
   ``/usr/lib/cxw-x-thyo/`` (launcher, assets, optional game binary),
   ``/usr/bin/cxw-x-thyo-launcher``, the desktop entry and the icon.
-* ``cxw-x-thyo-launcher-1.10.8-linux-<arch>.zip`` — the portable
+* ``cxw-x-thyo-launcher-1.11.0-linux-<arch>.zip`` — the portable
   bundle: extract anywhere and run ``./cxw-x-thyo-launcher.sh``.
 
 Pass ``--game-bin`` (and optionally ``--prepare-bin``) pointing at a
@@ -47,7 +47,7 @@ from pathlib import Path
 
 APP_ID = "cxw-x-thyo"
 PACKAGE = "cxw-x-thyo-launcher"
-VERSION = "1.10.8"
+VERSION = "1.11.0"
 ARCHES = ("amd64", "arm64")  # Linux (.deb) naming
 MAC_ARCHES = ("x86_64", "arm64")  # macOS naming: Intel + Apple Silicon
 WINDOWS_ARCHES = ("x86_64", "arm64")  # Windows naming: x64 + ARM64

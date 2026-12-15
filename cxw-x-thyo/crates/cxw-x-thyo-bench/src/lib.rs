@@ -20,7 +20,7 @@ pub use hardware::power_source;
 pub use hardware::{Display, Gpu, Hardware};
 /// The process probes, from the platform (`cxw-x-thyo`).
 #[cfg(not(target_arch = "wasm32"))]
-pub use cxw_x_thyo_system::{cpu_seconds, load_average, rss_bytes};
+pub use cxw_x_thyo::{cpu_seconds, load_average, rss_bytes};
 
 pub const FORMAT: &str = "cxw-x-thyo-benchmark-report";
 pub const VERSION: u32 = 1;

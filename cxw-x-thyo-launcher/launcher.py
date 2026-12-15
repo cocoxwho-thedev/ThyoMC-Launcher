@@ -100,7 +100,7 @@ from pathlib import Path
 APP_NAME = "CxW X Thyo"
 LAUNCHER_NAME = "ThyoMC Launcher"
 GAME_TITLE = "Minecraft: Rust Edition"
-VERSION = "1.10.8"
+VERSION = "1.11.0"
 # The launcher's GitHub home: Cek Update reads its latest release. The
 # game itself is CxW X Thyo underneath ThyoMC Launcher's name.
 DEFAULT_UPDATE_REPO = "cocoxwho-thedev/ThyoMC-Launcher"
@@ -2635,7 +2635,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
-    # 1.10.8 clean redesign: soft slate sidebar, indigo-blue accent,
+    # 1.11.0 clean redesign: soft slate sidebar, indigo-blue accent,
     # white cards with hairline borders, system font per platform.
     NAVY = "#10243a"
     BLUE = "#2563eb"
@@ -3181,7 +3181,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
     )
     status_label.grid(row=3, column=0, padx=28, pady=(0, 8), sticky="ew")
 
-    # Runtime chips (1.10.8): what is already on this machine for this
+    # Runtime chips (1.11.0): what is already on this machine for this
     # OS/arch — green when ready, amber when Install/Play will fetch it.
     chips_frame = tk.Frame(game_page, bg="#ffffff")
     chips_frame.grid(row=4, column=0, padx=28, pady=(0, 12), sticky="ew")
@@ -3252,7 +3252,7 @@ def run_gui(layout: Layout, extra_args=()) -> int:
         if state["busy"]:
             return
         if layout.is_installed():
-            # 1.10.8: no account gate. Play starts immediately — with an
+            # 1.11.0: no account gate. Play starts immediately — with an
             # Ely.by session when one is saved, offline when there is
             # none. No Microsoft (or Ely.by) check stands in the way.
             if load_session() is None:

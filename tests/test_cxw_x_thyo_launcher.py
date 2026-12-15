@@ -164,10 +164,10 @@ class LauncherCoreTest(unittest.TestCase):
 
     def test_parse_release_compares_versions(self):
         newer = launcher.parse_release(
-            {"tag_name": "v1.11.0", "name": "Rilis 1.1", "html_url": "https://example.invalid/r"}
+            {"tag_name": "v99.0.0", "name": "Rilis 99.0", "html_url": "https://example.invalid/r"}
         )
         self.assertTrue(newer["update_available"])
-        self.assertEqual(newer["latest_version"], "1.11.0")
+        self.assertEqual(newer["latest_version"], "99.0.0")
         same = launcher.parse_release({"tag_name": launcher.VERSION})
         self.assertFalse(same["update_available"])
         older = launcher.parse_release({"tag_name": "v0.9.9"})

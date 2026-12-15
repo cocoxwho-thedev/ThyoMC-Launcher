@@ -1,4 +1,4 @@
-# ThyoMC Launcher v1.10.8 — CxW X Thyo
+# ThyoMC Launcher v1.11.0 — CxW X Thyo
 
 Launcher (Python/Tkinter) bernama **ThyoMC Launcher** untuk **Minecraft: Rust Edition**
 yang full-branded **CxW X Thyo**, untuk Linux (amd64/arm64), macOS (Intel/Apple
@@ -33,13 +33,13 @@ sub-navbar sendiri:
     `/home/<user>/com.cocoxwho.thyomc`). Pilihan disimpan di
     `~/.config/cxw-x-thyo/settings.json` (Windows: `%APPDATA%\CxW X Thyo\settings.json`).
   - **Cek Pembaruan** — memeriksa rilis terbaru `cocoxwho-thedev/ThyoMC-Launcher`
-    di GitHub dan memberi tahu bila ada versi lebih baru dari v1.10.8.
+    di GitHub dan memberi tahu bila ada versi lebih baru dari v1.11.0.
   - **Akun Ely.by** — pengelola multi-akun: daftar akun tersimpan dengan avatar
     dan nama, **Pakai** untuk mengganti akun aktif, **Logout** per akun, dan
     formulir **Tambah Akun** (dukung format 2FA `password:token`). Sesi disimpan
     owner-only (0600) dan di-refresh otomatis saat Play; token diteruskan ke game
     lewat session file sekali-pakai (`user_type: elyby`) — persis format yang
-    dibaca game. **Play tidak pernah meminta login apa pun** (1.10.8): tanpa
+    dibaca game. **Play tidak pernah meminta login apa pun** (1.11.0): tanpa
     sesi Ely.by game langsung main offline; login hanya opsional untuk
     nama/skin premium di server online. Headless: `--login-ely` / `--logout` / `--whoami`.
 
@@ -55,7 +55,7 @@ tengah, **By CoCo X Who?** di bawahnya, dan progress bar.
 ### Dari paket `.deb` (amd64 / arm64)
 
 ```sh
-sudo apt install ./cxw-x-thyo-launcher_1.10.8_amd64.deb   # atau _arm64.deb
+sudo apt install ./cxw-x-thyo-launcher_1.11.0_amd64.deb   # atau _arm64.deb
 ```
 
 Lalu buka **ThyoMC Launcher** dari menu aplikasi. Paket memasang launcher di
@@ -64,8 +64,8 @@ Lalu buka **ThyoMC Launcher** dari menu aplikasi. Paket memasang launcher di
 ### Portable `.zip` (amd64 / arm64)
 
 ```sh
-unzip cxw-x-thyo-launcher-1.10.8-linux-amd64.zip
-cd cxw-x-thyo-launcher-1.10.8-linux-amd64
+unzip cxw-x-thyo-launcher-1.11.0-linux-amd64.zip
+cd cxw-x-thyo-launcher-1.11.0-linux-amd64
 sudo apt install python3 python3-tk python3-pil   # sesuaikan dengan distro-mu
 ./cxw-x-thyo-launcher.sh
 ./install-desktop.sh                              # opsional: pintasan menu aplikasi
@@ -73,11 +73,11 @@ sudo apt install python3 python3-tk python3-pil   # sesuaikan dengan distro-mu
 
 ### macOS (Intel x86_64 dan Apple Silicon arm64)
 
-Paket `cxw-x-thyo-launcher-1.10.8-macos-<arch>.zip` berisi **ThyoMC Launcher.app**
+Paket `cxw-x-thyo-launcher-1.11.0-macos-<arch>.zip` berisi **ThyoMC Launcher.app**
 (ikonnya digenerate dari `wallp/logo.png` menjadi `.icns`) plus layout portable biasa:
 
 ```sh
-unzip cxw-x-thyo-launcher-1.10.8-macos-arm64.zip   # atau -x86_64 untuk Intel
+unzip cxw-x-thyo-launcher-1.11.0-macos-arm64.zip   # atau -x86_64 untuk Intel
 brew install python-tk python3-pil
 open "ThyoMC Launcher.app"        # atau jalankan ./cxw-x-thyo-launcher.sh
 ```
@@ -87,7 +87,7 @@ sekali (atau `xattr -dr com.apple.quarantine "ThyoMC Launcher.app"`).
 
 ### Windows (x64 / ARM64)
 
-Paket `cxw-x-thyo-launcher-1.10.8-windows-<arch>.zip` berisi `launcher.py`,
+Paket `cxw-x-thyo-launcher-1.11.0-windows-<arch>.zip` berisi `launcher.py`,
 `ThyoMC-Launcher.bat`, `assets/` (logo + banner), README, dan binary game
 Windows (`game/cxw-x-thyo.exe`) bila dibangun. Ekstrak zip, klik dua kali
 `ThyoMC-Launcher.bat`. Butuh Python 3 dengan Tkinter (installer python.org
@@ -158,7 +158,7 @@ python3 launcher.py --check                     # JSON: installed? tombol Instal
 python3 launcher.py --install                   # install tanpa jendela
 python3 launcher.py --play -- --creative        # argumen setelah -- diteruskan ke game
 python3 launcher.py --print-launch-command      # JSON perintah Play, tanpa menjalankan
-python3 launcher.py --version                   # ThyoMC Launcher 1.10.8
+python3 launcher.py --version                   # ThyoMC Launcher 1.11.0
 python3 launcher.py --check-update              # JSON info rilis terbaru di GitHub
 python3 launcher.py --login-ely --username NAME # login Ely.by (password disembunyikan)
 python3 launcher.py --whoami                    # status login Ely.by (JSON, tanpa token)
